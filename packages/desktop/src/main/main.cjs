@@ -80,7 +80,10 @@ function runtimePaths() {
       : path.join(root, 'packages', 'probe-web', 'dev-with-probe.mjs'),
     probeServer: packaged
       ? path.join(process.resourcesPath, 'probe-web', 'probe.js')
-      : path.join(root, 'packages', 'probe-web', 'probe.js')
+      : path.join(root, 'packages', 'probe-web', 'probe.js'),
+    pyProbe: packaged
+      ? path.join(process.resourcesPath, 'py-probe')
+      : path.join(root, 'packages', 'py-probe')
   };
 }
 

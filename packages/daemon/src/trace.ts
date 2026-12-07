@@ -607,14 +607,35 @@ function summaryFrom(
 ): TraceSummary {
   const entry = record.events.find((e) => e.type === 'entry');
   const http = record.events.find((e) => e.type === 'http.request');
-  const fallback = entry
-    ? `服务端请求 ${String(entry.method || 'GET')} ${String(entry.path || '')}`
-    : http
-      ? `请求 ${String(http.method || 'GET')} ${urlShort(String(http.url || ''))}`
-      : '执行轨迹';
+  const hasBrowserProbe = record.events.some((e) => e.probe?.lang === 'js');
+
+  let fallback = '执行轨迹';
+  if (entry) {
+    fallback = `服务端请求 ${String(entry.method || 'GET')} ${String(entry.path || '')}`;
+  } else if (http) {
+    fallback = `请求 ${String(http.method || 'GET')} ${urlShort(String(http.url || ''))}`;
+  } else {
+    // 没有浏览器锚点的后端 / Python 轨迹：用第一个调用节点当标题
+    let rootSymbol: string | null = null;
+    const find = (nodes: SpanNode[]): void => {
+      for (const node of nodes) {
+        if (rootSymbol) return;
+        if (node.type === 'call' && node.symbol) {
+          rootSymbol = node.symbol;
+          return;
+        }
+        find(node.children);
+      }
+    };
+    find(rootNodes);
+    if (rootSymbol) {
+      fallback = `执行 ${shortSymbol(rootSymbol)}`;
+    }
+  }
 
   const errorCount = countErrorsRaw(rootNodes);
-  const status = errorCount > 0 ? 'error' : !anchor || record.truncated ? 'warn' : 'ok';
+  const status =
+    errorCount > 0 ? 'error' : (!anchor && hasBrowserProbe) || record.truncated ? 'warn' : 'ok';
   const page = anchor?.page || null;
 
   return {
@@ -681,11 +702,12 @@ export async function buildTrace(
 
   const anchor = pickAnchor(record.events);
   const warnings: TraceWarning[] = [];
+  const hasBrowserProbe = record.events.some((e) => e.probe?.lang === 'js');
 
   if (isPseudoOnly(record.events)) {
     warnings.push({ code: 'PSEUDO_ONLY', message: '这次 trace 只有伪操作（值未变化的 change）' });
   }
-  if (!anchor) {
+  if (!anchor && hasBrowserProbe) {
     warnings.push({ code: 'NO_ANCHOR', message: '没有浏览器操作锚点，可能是服务端主动请求或探针未注入' });
   }
   if (record.truncated) {

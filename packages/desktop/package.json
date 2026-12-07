@@ -52,6 +52,10 @@
         "to": "probe-web"
       },
       {
+        "from": "../py-probe",
+        "to": "py-probe"
+      },
+      {
         "from": "../agent-java/target/xunji-agent.jar",
         "to": "agent-java/xunji-agent.jar"
       }

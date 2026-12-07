@@ -27,11 +27,11 @@ Windows 安装包和独立 Java Agent 发布在 [GitHub Releases](../../releases
 ## 五层结构
 
 ```
-浏览器探针 / Java Agent  →  守护进程 127.0.0.1:9527  →  VS Code 插件 / 桌面客户端  →  大模型讲解
+浏览器探针 / Java Agent / Python 探针  →  守护进程 127.0.0.1:9527  →  VS Code 插件 / 桌面客户端  →  大模型讲解
       （事实）                  （切分 / 折叠 / 索引）        （时间轴 / 跳源码）              （分层解释）
 ```
 
-- **探针**：浏览器 JS 探针 + Java Agent，分别采集用户操作、HTTP、服务端入口、方法调用、SQL；MyBatis `<foreach>` 会展开成实际参数值。
+- **探针**：浏览器 JS 探针 + Java Agent + Python 探针，分别采集用户操作、HTTP、服务端入口、方法调用、SQL；MyBatis `<foreach>` 会展开成实际参数值。Python 探针通过 httpx 头传播并入 Java 轨迹。
 - **守护进程**：按 `traceId` 切会话，按 `parentSpanId` 重建调用树，按 `(symbol, parentSymbol)` 折叠循环，静态索引补文件行号；面板支持 `/#trace=<id>` 深链。
 - **VS Code 插件**：侧边栏时间轴，点击任意一步跳到源码；可复制讲解提示词或调用 VS Code 语言模型。
 - **桌面客户端**：打开本地项目或 Git 克隆，文件树 + 只读源码 + AI 导读；打开项目后自动启动守护进程、带探针的 Vite，并检测、附加运行中的 Java 后端 JVM。
@@ -47,6 +47,7 @@ Windows 安装包和独立 Java Agent 发布在 [GitHub Releases](../../releases
 | `@xunji/daemon` 守护进程 | 完成，集成测试 3 项；面板 + 内置演示页 |
 | `@xunji/probe-web` 浏览器探针 v3 | 完成，已通过内置演示页 E2E |
 | `xunji-agent` Java Agent | 完成，已在真实 Spring Boot + MyBatis 项目跑通 |
+| `xunji-py-probe` Python 探针 | 完成；基于 `sys.monitoring`，已在常驻采集器验证 |
 | `xunji-vscode` VS Code 插件 | 完成；时间轴 / 跳源码 / 复制提示词 / 可选 `vscode.lm`；Extension Host 冒烟与 1.149.0 真机回归均通过 |
 | `@xunji/desktop` 桌面客户端 | 完成；项目阅读 / AI 导读 / 轨迹台 / 本机 Agent（CodeBuddy / 豆包 CLI）/ 打开即自动接入 / NSIS 安装包，内置守护进程与 Agent |
 | 大模型讲解 | 插件内可选接入 + 提示词降级；桌面端支持任意 OpenAI 兼容接口，尚未做专门的讲解质量评测 |
@@ -130,7 +131,30 @@ Agent 参数：
 
 > **不要**在 `-javaagent` 参数里放中文路径或中文配置，JVM 会按 GBK 解码损坏；daemon URL、scope 都是 ASCII。Agent jar 路径本身可以是中文。
 
-### 5. 运行 VS Code 插件
+### 5. 接入 Python（3.12+）
+
+把探针目录加进 `PYTHONPATH`，解释器启动时自动 import `sitecustomize`，不改业务代码：
+
+```bash
+PYTHONPATH=/path/to/runtimetrail/packages/py-probe \
+XUNJI_PY_ENABLE=1 \
+XUNJI_PY_ROOTS=/path/to/your-project \
+python your_entry.py
+```
+
+Windows PowerShell：
+
+```powershell
+$env:PYTHONPATH = "D:\path\to\runtimetrail\packages\py-probe"
+$env:XUNJI_PY_ENABLE = "1"
+$env:XUNJI_PY_ROOTS = "D:\path\to\your-project"
+$env:XUNJI_PY_ENTRY = "CollectorScheduler#run_once"
+python your_entry.py
+```
+
+`XUNJI_PY_ENTRY` 是业务轮次入口：命中时切断旧 trace、开启新轨迹，常驻服务因此每轮一条轨迹，启动阶段不会灌进来。只采 `XUNJI_PY_ROOTS` 内的函数，`site-packages` 与 `.venv` 自动跳过。详见 [`packages/py-probe/README.md`](packages/py-probe/README.md)。
+
+### 6. 运行 VS Code 插件
 
 ```bash
 npm run build:ext
@@ -138,7 +162,7 @@ npm run build:ext
 
 用 VS Code 打开 `packages/vscode-xunji`，按 `F5` 启动 Extension Development Host。默认连接 `http://127.0.0.1:9527`。
 
-### 6. 运行桌面客户端
+### 7. 运行桌面客户端
 
 ```bash
 npm run client
@@ -188,6 +212,7 @@ runtimetrail/
 │  ├─ protocol/       事件类型、校验、符号归一、折叠、会话规则
 │  ├─ daemon/         HTTP API、内存存储、路径重建、静态索引、面板、演示页
 │  ├─ probe-web/      浏览器探针 probe.js + Vite 插件 + 零侵入启动器
+│  ├─ py-probe/       Python 探针（sys.monitoring + PYTHONPATH 注入）
 │  ├─ agent-java/     Java Agent（ByteBuddy + MyBatis SQL）
 │  ├─ vscode-xunji/   VS Code 插件
 │  └─ desktop/        Electron 桌面客户端（项目阅读 / AI 导读 / 轨迹 / 接入向导）
@@ -213,6 +238,7 @@ runtimetrail/
 - 异步传播覆盖 `ThreadPoolTaskExecutor`；`CompletableFuture.runAsync` 使用公共 ForkJoinPool，仍未自动传播。业务侧可显式使用 `TraceContext.wrap(...)`，或在提交任务时传入包装后的 `Executor`。
 - VS Code 插件的 `vscode.lm` 通道取决于用户安装的模型；没有可用模型时自动降级为复制提示词。
 - 静态索引是轻量词法扫描，不是完整编译器前端；泛型/多行声明已覆盖，但 Lombok 生成的方法没有源码行，只能退到类声明行。
+- Python 探针需要 3.12+ 的 `sys.monitoring`；`asyncio.create_task` 新开的任务暂不继承父 trace，`XUNJI_PY_ENTRY` 才会给它开新轨迹。
 - VS Code 插件的 TreeView 已在 1.149.0 真机验证轨迹列表、逐层展开、点击跳源码和状态栏；`vscode.lm` 模型讲解取决于本机模型，未做专门质量评测。
 
 细节见 [`docs/接入指南.md`](docs/接入指南.md)、[`docs/开发进度.md`](docs/开发进度.md) 和 [`docs/版本档案-0.2.1.md`](docs/版本档案-0.2.1.md)。

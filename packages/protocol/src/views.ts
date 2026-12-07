@@ -161,6 +161,8 @@ export interface IndexStatus {
   files: number;
   javaSymbols: number;
   javaClasses: number;
+  /** Python def / 方法声明的索引条数（含模块名后缀别名） */
+  pythonSymbols?: number;
   components: number;
   error?: string | null;
 }

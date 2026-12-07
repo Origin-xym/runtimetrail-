@@ -4,6 +4,7 @@
  * 当前覆盖：
  *   1. Java: `全限定类名#方法名` -> 文件 + 声明行号（跳源码的主键）
  *   2. Vue / JS / TS: 组件名 -> 文件；handler 名 -> 行号；emit('xxx') -> 行号
+ *   3. Python: `模块路径#函数名` / `模块路径.类名#方法名` -> 文件 + 声明行号
  *
  * 不追求完整语义分析。行号只需要「跳过去能看见声明」，所以用轻量词法扫描，
  * 不用 tree-sitter，避免引入原生依赖和编译成本。
@@ -32,10 +33,23 @@ const IGNORE_DIRS = new Set([
   '.nuxt',
   '.cache',
   '__pycache__',
+  '.venv',
+  'venv',
+  '.tox',
+  '.pytest_cache',
+  '.mypy_cache',
+  '.ruff_cache',
+  'site-packages',
   'vendor'
 ]);
 
-const SOURCE_EXT = new Set(['.java', '.vue', '.js', '.ts', '.mjs', '.jsx', '.tsx']);
+const SOURCE_EXT = new Set(['.java', '.vue', '.js', '.ts', '.mjs', '.jsx', '.tsx', '.py']);
+
+/** 索引时保留每个文件所属的根目录，Python 模块名要靠它算相对路径 */
+interface IndexFile {
+  file: string;
+  root: string;
+}
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_FILES = 40_000;
 
@@ -339,6 +353,209 @@ function skipWsForward(text: string, i: number): number {
   return j;
 }
 
+/**
+ * Python 词法遮蔽：注释、单/双引号、三引号字符串替换为空格。
+ * 保留换行和字符位置，后面按行扫描只看「代码骨架」。
+ */
+function maskPython(src: string): string {
+  const out = src.split('');
+  let i = 0;
+  let state: 'code' | 'line' | 'sq' | 'dq' | 'tsq' | 'tdq' = 'code';
+
+  while (i < src.length) {
+    const c = src[i];
+    const n = src[i + 1];
+    const n2 = src[i + 2];
+
+    if (state === 'code') {
+      if (c === '#') {
+        out[i] = ' ';
+        i += 1;
+        state = 'line';
+        continue;
+      }
+      if (c === '"' && n === '"' && n2 === '"') {
+        out[i] = ' ';
+        out[i + 1] = ' ';
+        out[i + 2] = ' ';
+        i += 3;
+        state = 'tdq';
+        continue;
+      }
+      if (c === "'" && n === "'" && n2 === "'") {
+        out[i] = ' ';
+        out[i + 1] = ' ';
+        out[i + 2] = ' ';
+        i += 3;
+        state = 'tsq';
+        continue;
+      }
+      if (c === '"') {
+        out[i] = ' ';
+        i += 1;
+        state = 'dq';
+        continue;
+      }
+      if (c === "'") {
+        out[i] = ' ';
+        i += 1;
+        state = 'sq';
+        continue;
+      }
+      i += 1;
+      continue;
+    }
+
+    if (state === 'line') {
+      if (c === '\n') state = 'code';
+      else out[i] = ' ';
+      i += 1;
+      continue;
+    }
+
+    if (state === 'sq' || state === 'dq') {
+      if (c === '\\') {
+        out[i] = ' ';
+        if (i + 1 < src.length && src[i + 1] !== '\n') out[i + 1] = ' ';
+        i += 2;
+        continue;
+      }
+      if ((state === 'sq' && c === "'") || (state === 'dq' && c === '"')) {
+        out[i] = ' ';
+        i += 1;
+        state = 'code';
+        continue;
+      }
+      if (c === '\n') {
+        // 单行字符串不允许跨行，容错回到 code
+        state = 'code';
+        i += 1;
+        continue;
+      }
+      out[i] = ' ';
+      i += 1;
+      continue;
+    }
+
+    // 三引号字符串
+    const close = state === 'tsq' ? "'''" : '"""';
+    if (c === '\\') {
+      out[i] = ' ';
+      if (i + 1 < src.length && src[i + 1] !== '\n') out[i + 1] = ' ';
+      i += 2;
+      continue;
+    }
+    if (src.startsWith(close, i)) {
+      out[i] = ' ';
+      out[i + 1] = ' ';
+      out[i + 2] = ' ';
+      i += 3;
+      state = 'code';
+      continue;
+    }
+    if (c !== '\n') out[i] = ' ';
+    i += 1;
+  }
+
+  return out.join('');
+}
+
+/** 用相对 root 的路径推模块名：collector-py/core/scheduler.py -> collector-py.core.scheduler */
+function pythonModuleName(root: string, file: string): string {
+  let rel = path.relative(root, file).replace(/\\/g, '/');
+  rel = rel.replace(/\.py$/i, '');
+  const segs = rel.split('/');
+  if (segs[segs.length - 1] === '__init__') segs.pop();
+  return segs.join('.');
+}
+
+/**
+ * 启动方式不同会让模块名多出 collector-py / src / backend 这类目录前缀。
+ * 同时注册几种后缀别名，探针按真实模块名上报时也能命中。
+ */
+function pythonModuleAliases(module: string): string[] {
+  const segs = module.split('.').filter(Boolean);
+  const out = new Set<string>([module]);
+  if (segs.length > 1) {
+    out.add(segs.slice(1).join('.'));
+    out.add(segs[segs.length - 1]);
+  }
+  if (segs.length > 2) {
+    out.add(segs.slice(-2).join('.'));
+    out.add(segs.slice(0, 2).join('.'));
+  }
+  return [...out];
+}
+
+/** 与运行时探针保持一致的符号格式：module.A.B#method / module#func */
+function pythonKey(module: string, scope: string, func: string): string {
+  return scope ? `${module}.${scope}#${func}` : `${module}#${func}`;
+}
+
+function parsePython(
+  file: string,
+  root: string,
+  text: string,
+  symbols: Map<string, SourceLocation>,
+  classes: Map<string, SourceLocation>,
+  simpleClasses: Map<string, SourceLocation | null>
+): void {
+  const masked = maskPython(text);
+  const lines = masked.split(/\r?\n/);
+  const module = pythonModuleName(root, file);
+  const aliases = pythonModuleAliases(module);
+
+  const classStack: Array<{ indent: number; name: string }> = [];
+  const funcStack: Array<{ indent: number; name: string }> = [];
+
+  const register = (qualParts: string[], func: string, loc: SourceLocation): void => {
+    const scope = qualParts.join('.');
+    for (const alias of aliases) {
+      const key = pythonKey(alias, scope, func);
+      if (!symbols.has(key)) symbols.set(key, loc);
+    }
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line.trim()) continue;
+
+    const indent = line.length - line.trimStart().length;
+    while (classStack.length > 0 && indent <= classStack[classStack.length - 1].indent) classStack.pop();
+    while (funcStack.length > 0 && indent <= funcStack[funcStack.length - 1].indent) funcStack.pop();
+
+    const classMatch = /^\s*class\s+([A-Za-z_]\w*)/.exec(line);
+    if (classMatch) {
+      const name = classMatch[1];
+      classStack.push({ indent, name });
+      const parts: string[] = [];
+      for (const c of classStack) parts.push(c.name);
+      const fq = parts.join('.');
+      const loc: SourceLocation = { file, line: i + 1, kind: 'class' };
+      for (const alias of aliases) {
+        const key = alias ? `${alias}.${fq}` : fq;
+        if (!classes.has(key)) classes.set(key, loc);
+      }
+      const simple = name;
+      if (!simpleClasses.has(simple)) simpleClasses.set(simple, loc);
+      else if (simpleClasses.get(simple)?.file !== file) simpleClasses.set(simple, null);
+      continue;
+    }
+
+    const defMatch = /^\s*(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(/.exec(line);
+    if (!defMatch) continue;
+
+    const name = defMatch[1];
+    const qualParts: string[] = [];
+    if (classStack.length > 0) qualParts.push(classStack.map((c) => c.name).join('.'));
+    for (const f of funcStack) qualParts.push(f.name);
+
+    const loc: SourceLocation = { file, line: i + 1, kind: 'method' };
+    register(qualParts, name, loc);
+    funcStack.push({ indent, name });
+  }
+}
+
 function extractScript(text: string): { script: string; offset: number } {
   const m = /<script[^>]*>([\s\S]*?)<\/script>/i.exec(text);
   if (!m) return { script: text, offset: 0 };
@@ -365,6 +582,8 @@ export class StaticIndex {
 
   private javaSymbols = new Map<string, SourceLocation>();
   private javaClasses = new Map<string, SourceLocation>();
+  private pythonSymbols = new Map<string, SourceLocation>();
+  private pythonClasses = new Map<string, SourceLocation>();
   private simpleClasses = new Map<string, SourceLocation | null>();
   private components = new Map<string, SourceLocation>();
   private textCache = new Map<string, CachedText>();
@@ -389,12 +608,14 @@ export class StaticIndex {
   async rebuild(): Promise<IndexStatus> {
     const javaSymbols = new Map<string, SourceLocation>();
     const javaClasses = new Map<string, SourceLocation>();
+    const pythonSymbols = new Map<string, SourceLocation>();
+    const pythonClasses = new Map<string, SourceLocation>();
     const simpleClasses = new Map<string, SourceLocation | null>();
     const components = new Map<string, SourceLocation>();
 
-    const files: string[] = [];
+    const files: IndexFile[] = [];
     for (const root of this.roots) {
-      await this.collectFiles(root, files, 0);
+      await this.collectFiles(root, root, files, 0);
       if (files.length >= MAX_FILES) break;
     }
 
@@ -403,13 +624,16 @@ export class StaticIndex {
     let cursor = 0;
     const workers = Array.from({ length: Math.min(8, Math.max(1, files.length)) }, async () => {
       while (cursor < files.length) {
-        const file = files[cursor++];
-        if (!file) return;
+        const entry = files[cursor++];
+        if (!entry) return;
+        const file = entry.file;
         try {
           const text = await this.readText(file);
           const ext = path.extname(file).toLowerCase();
           if (ext === '.java') {
             parseJava(file, text, javaSymbols, javaClasses, simpleClasses);
+          } else if (ext === '.py') {
+            parsePython(file, entry.root, text, pythonSymbols, pythonClasses, simpleClasses);
           } else if (ext === '.vue' || ext === '.js' || ext === '.ts' || ext === '.mjs' || ext === '.jsx' || ext === '.tsx') {
             const name = componentName(text, file);
             if (!components.has(name)) components.set(name, { file, line: 1 });
@@ -425,6 +649,8 @@ export class StaticIndex {
 
     this.javaSymbols = javaSymbols;
     this.javaClasses = javaClasses;
+    this.pythonSymbols = pythonSymbols;
+    this.pythonClasses = pythonClasses;
     this.simpleClasses = simpleClasses;
     this.components = components;
     this.fileCount = files.length;
@@ -441,6 +667,7 @@ export class StaticIndex {
       files: this.fileCount,
       javaSymbols: this.javaSymbols.size,
       javaClasses: this.javaClasses.size,
+      pythonSymbols: this.pythonSymbols.size,
       components: this.components.size,
       error: this.error
     };
@@ -453,6 +680,24 @@ export class StaticIndex {
 
     const exact = this.javaSymbols.get(normalized);
     if (exact) return exact;
+
+    const pyExact = this.pythonSymbols.get(normalized);
+    if (pyExact) return pyExact;
+
+    // Python 的模块名前缀随启动方式变化（collector-py.core vs core），逐段剥掉再查
+    const pyParsed = parseSymbol(normalized);
+    if (pyParsed.className && pyParsed.methodName) {
+      const parts = pyParsed.className.split('.');
+      for (let i = 1; i < parts.length; i++) {
+        const hit = this.pythonSymbols.get(`${parts.slice(i).join('.')}#${pyParsed.methodName}`);
+        if (hit) return hit;
+      }
+    }
+    // 方法没有声明时退到类声明行
+    if (pyParsed.className) {
+      const pyClass = this.pythonClasses.get(pyParsed.className);
+      if (pyClass) return pyClass;
+    }
 
     // 嵌套类：Agent 给 Outer$Inner#m，源码索引是 Outer.Inner#m
     if (normalized.includes('$')) {
@@ -557,7 +802,7 @@ export class StaticIndex {
     return text;
   }
 
-  private async collectFiles(dir: string, out: string[], depth: number): Promise<void> {
+  private async collectFiles(dir: string, root: string, out: IndexFile[], depth: number): Promise<void> {
     if (out.length >= MAX_FILES || depth > 20) return;
     let entries;
     try {
@@ -571,7 +816,7 @@ export class StaticIndex {
       if (entry.isSymbolicLink()) continue;
       if (entry.isDirectory()) {
         if (IGNORE_DIRS.has(entry.name)) continue;
-        await this.collectFiles(full, out, depth + 1);
+        await this.collectFiles(full, root, out, depth + 1);
         continue;
       }
       if (!entry.isFile()) continue;
@@ -583,7 +828,7 @@ export class StaticIndex {
       } catch {
         continue;
       }
-      out.push(full);
+      out.push({ file: full, root });
     }
   }
 }

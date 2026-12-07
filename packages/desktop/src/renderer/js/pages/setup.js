@@ -133,6 +133,18 @@ function daemonCommand(paths) {
   return `node "${cli}" --port ${port} --workspace "${workspace}"`;
 }
 
+function pythonCommand(paths) {
+  const probeDir = paths.pyProbe || '<xunji/packages/py-probe>';
+  const root = projectRoot() || '<项目目录>';
+  return [
+    `$env:PYTHONPATH = "${probeDir}"`,
+    `$env:XUNJI_PY_ENABLE = "1"`,
+    `$env:XUNJI_PY_ROOTS = "${root}"`,
+    `$env:XUNJI_PY_ENTRY = "CollectorScheduler#run_once"`,
+    `python your_entry.py`
+  ].join('\n');
+}
+
 function statusHtml(daemon) {
   if (!daemon) return '<span class="dot dot-idle"></span> 检查中…';
   if (daemon.connected) return '<span class="dot dot-ok"></span> 在线';
@@ -141,13 +153,14 @@ function statusHtml(daemon) {
 
 function probesHtml(daemon) {
   const probes = daemon && daemon.status && daemon.status.probes ? daemon.status.probes : [];
-  if (!probes.length) return '<span class="faint small">还没有探针上报。启动前端或后端后，这里会出现 js-* / jvm-* 实例。</span>';
+  if (!probes.length) return '<span class="faint small">还没有探针上报。启动前端、后端或 Python 进程后，这里会出现 js-* / jvm-* / py-*。</span>';
   return probes.map((p) => {
     const info = p.probe || p;
     const id = info.id || info.probeId || info.kind || 'probe';
-    const kind = info.kind || (String(id).startsWith('js') ? 'browser' : 'jvm');
+    const lang = info.lang || (String(id).startsWith('py') ? 'python' : String(id).startsWith('js') ? 'js' : 'java');
+    const color = lang === 'java' ? 'blue' : 'accent';
     const last = p.lastSeen ? new Date(p.lastSeen).toLocaleTimeString('zh-CN', { hour12: false }) : '';
-    return `<span class="badge ${kind === 'jvm' ? 'blue' : 'accent'}" title="${esc(id)}">${esc(kind)} · ${esc(id)}${last ? ` · ${esc(last)}` : ''}</span>`;
+    return `<span class="badge ${color}" title="${esc(id)}">${esc(lang)} · ${esc(id)}${last ? ` · ${esc(last)}` : ''}</span>`;
   }).join(' ');
 }
 
@@ -266,9 +279,20 @@ export async function renderSetupPage(container) {
       </section>
 
       <section class="panel setup-card">
-        <div class="panel-head"><h2>④ 验证接入</h2><span class="badge">看证据</span></div>
+        <div class="panel-head"><h2>④ Python 探针</h2><span class="badge accent">Python 3.12+</span></div>
         <div class="panel-body">
-          <div class="step-title"><span class="step-no">4</span><span>看到 js-* 和 jvm-* 才算真的接上</span></div>
+          <div class="step-title"><span class="step-no">4</span><span>用 PYTHONPATH 冷启动注入，不改业务代码</span></div>
+          <p class="faint small" style="line-height:1.7;margin:0 0 9px">只采集 <span class="mono">XUNJI_PY_ROOTS</span> 内的函数，标准库和 site-packages 自动跳过。环境变量必须在 Python 进程启动前设置；已在运行的进程要重启才会加载。</p>
+          ${codeBlock('cmdPython', pythonCommand(paths))}
+          <div class="setup-note">探针目录：<span class="mono">${esc(paths.pyProbe || '未找到')}</span></div>
+          <div class="setup-note">常驻服务建议把 <span class="mono">XUNJI_PY_ENTRY</span> 设为业务轮次入口（如 <span class="mono">CollectorScheduler#run_once</span>）：每轮切成一条独立轨迹，启动阶段不进轨迹。</div>
+        </div>
+      </section>
+
+      <section class="panel setup-card">
+        <div class="panel-head"><h2>⑤ 验证接入</h2><span class="badge">看证据</span></div>
+        <div class="panel-body">
+          <div class="step-title"><span class="step-no">5</span><span>看到 js-* / jvm-* / py-* 才算真的接上</span></div>
           <div class="faint small" style="margin-bottom:8px">当前探针：</div>
           <div id="setupProbes" style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:11px"></div>
           <div class="setup-note">客户端 v${esc((state.config && state.config.appVersion) || '—')}；下方是守护进程日志，首行版本为守护进程版本。</div>
