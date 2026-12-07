@@ -64,13 +64,23 @@ public class XunjiAgent {
         if (cfg.scope == null || cfg.scope.isBlank()) {
             Log.info("scope is empty; method tracing disabled (set scope=<package>)");
         }
-        ElementMatcher.Junction<TypeDescription> scopeMatcher = buildScopeMatcher(cfg.scope);
         ElementMatcher.Junction<MethodDescription> methodMatcher = buildMethodMatcher(cfg.trivial);
 
-        // 不要使用 disableClassFormatChanges()：它在 retransform 时会丢掉
-        // MethodParameters，导致 Spring 的 @RequestParam 隐式参数名解析失败。
+        // Spring MVC 控制器依赖 @RequestParam / @PathVariable 的隐式参数名。
+        // disableClassFormatChanges() 的 retransform 会抹掉 MethodParameters，
+        // 所以控制器类不做方法插桩；HTTP 入口仍由 DispatcherServlet 记录，
+        // Service / Mapper / SQL 仍正常插桩。
+        ElementMatcher.Junction<TypeDescription> springEndpoint =
+                isAnnotatedWith(named("org.springframework.web.bind.annotation.RestController"))
+                        .or(isAnnotatedWith(named("org.springframework.stereotype.Controller")))
+                        .or(isAnnotatedWith(named("org.springframework.web.bind.annotation.ControllerAdvice")))
+                        .or(isAnnotatedWith(named("org.springframework.web.bind.annotation.RestControllerAdvice")));
+        ElementMatcher.Junction<TypeDescription> scopeMatcher = buildScopeMatcher(cfg.scope, springEndpoint);
+
+        // disableClassFormatChanges() 是 retransform 中稳定内联 Advice 的前提；
+        // 它会抹掉 MethodParameters，因此通过上面的 matcher 排除 Spring MVC 控制器。
         AgentBuilder builder = new AgentBuilder.Default()
-                .with(AgentBuilder.TypeStrategy.Default.REDEFINE)
+                .disableClassFormatChanges()
                 .with(AgentBuilder.RedefinitionStrategy.RETRANSFORMATION)
                 .ignore(nameStartsWith("com.xunji.")
                         .or(nameStartsWith("net.bytebuddy."))
@@ -118,7 +128,8 @@ public class XunjiAgent {
                 .and(takesArguments(2).or(takesArguments(3)));
     }
 
-    private static ElementMatcher.Junction<TypeDescription> buildScopeMatcher(String scope) {
+    private static ElementMatcher.Junction<TypeDescription> buildScopeMatcher(
+            String scope, ElementMatcher.Junction<TypeDescription> excluded) {
         if (scope == null || scope.isBlank()) {
             return none();
         }
@@ -133,7 +144,8 @@ public class XunjiAgent {
                     .or(nameStartsWith("net.bytebuddy."))
                     .or(nameStartsWith("org.springframework.boot.loader."))
                     .or(nameStartsWith("org.apache.catalina."))
-                    .or(nameStartsWith("org.apache.tomcat.")));
+                    .or(nameStartsWith("org.apache.tomcat.")))
+                    .and(not(excluded));
         }
 
         ElementMatcher.Junction<TypeDescription> proxyPkg =
@@ -149,7 +161,7 @@ public class XunjiAgent {
                     .or(proxyPkg.and(hasSuperType(nameStartsWith(prefix + "."))));
             result = result == null ? one : result.or(one);
         }
-        return result != null ? result : none();
+        return result != null ? result.and(not(excluded)) : none();
     }
 
     private static ElementMatcher.Junction<MethodDescription> buildMethodMatcher(boolean trivial) {
