@@ -67,8 +67,10 @@ public class XunjiAgent {
         ElementMatcher.Junction<TypeDescription> scopeMatcher = buildScopeMatcher(cfg.scope);
         ElementMatcher.Junction<MethodDescription> methodMatcher = buildMethodMatcher(cfg.trivial);
 
+        // 不要使用 disableClassFormatChanges()：它在 retransform 时会丢掉
+        // MethodParameters，导致 Spring 的 @RequestParam 隐式参数名解析失败。
         AgentBuilder builder = new AgentBuilder.Default()
-                .disableClassFormatChanges()
+                .with(AgentBuilder.TypeStrategy.Default.REDEFINE)
                 .with(AgentBuilder.RedefinitionStrategy.RETRANSFORMATION)
                 .ignore(nameStartsWith("com.xunji.")
                         .or(nameStartsWith("net.bytebuddy."))
