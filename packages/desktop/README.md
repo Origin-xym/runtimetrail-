@@ -44,7 +44,7 @@ npm run client:dev
 npm run pack:win
 ```
 
-产物：`packages\desktop\release\RuntimeTrail-Setup-0.3.2.exe`。
+产物：`packages\desktop\release\RuntimeTrail-Setup-0.3.5.exe`。
 
 推送 `v*` 标签后，GitHub Actions 会重新构建安装包并上传到 Releases；本地 `release\` 目录不进入 Git。
 

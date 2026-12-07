@@ -45,7 +45,7 @@ Windows 安装包和独立 Java Agent 发布在 [GitHub Releases](../../releases
 
 | 模块 | 状态 |
 |---|---|
-| `@xunji/protocol` 协议包 | 完成，单测 14 项 |
+| `@xunji/protocol` 协议包 | 完成，单测 14 项；仓库 `npm test` 17/17 |
 | `@xunji/daemon` 守护进程 | 完成，集成测试 3 项；面板 + 内置演示页 |
 | `@xunji/probe-web` 浏览器探针 v3 | 完成，已通过内置演示页 E2E |
 | `xunji-agent` Java Agent | 完成，已在真实 Spring Boot + MyBatis 项目跑通 |
@@ -246,7 +246,7 @@ runtimetrail/
 │  ├─ native-probe/   C/C++ 探针（宏 + socket 上报）
 │  ├─ agent-java/     Java Agent（ByteBuddy + MyBatis SQL）
 │  ├─ vscode-xunji/   VS Code 插件
-│  └─ desktop/        Electron 桌面客户端（项目阅读 / AI 导读 / 轨迹 / 接入向导）
+│  └─ desktop/        Electron 桌面客户端（项目阅读 / AI 导读 / 轨迹 / 语言成分扫描 / 自动接入）
 ├─ scripts/           e2e-demo.mjs / e2e-game.mjs
 ├─ docs/              协议、接入指南、开发进度、版本档案、截图
 ├─ package.json       npm workspaces 根清单
@@ -272,10 +272,10 @@ runtimetrail/
 - Python 探针需要 3.12+ 的 `sys.monitoring`；`asyncio.create_task` 新开的任务暂不继承父 trace，`XUNJI_PY_ENTRY` 才会给它开新轨迹。
 - Node 探针只覆盖 CommonJS `require`，ESM 的具名导入不经过 `Module._load`；只采集导出函数和类原型方法。
 - 桌面端自动接入只覆盖「有明确入口」的语言工程；CMake / Make / Meson 的 C/C++ 工程、C 与 C++ 混编、Rust workspace 根目录会在接入页标为「需手动」，需要按文档手动接入。
-- Go 探针只插桩带 `context.Context` 的函数；Rust 探针的 thread_local 栈在 `async` 任务间会串上下文，异步函数建议改用手动 `enter`。C/C++ 必须手动加 `XUNJI_BEGIN/END`，C 里提前 `return` 需自己补 `XUNJI_END()`。
+- Go 探针只插桩带 `context.Context` 的函数；Rust 探针的 thread_local 栈在 `async` 任务间会串上下文，异步函数建议改用手动 `enter`。C/C++ 手动接入时需要自己加 `XUNJI_BEGIN/END`；桌面端只对纯 C 单入口项目自动插桩。
 - VS Code 插件的 TreeView 已在 1.149.0 真机验证轨迹列表、逐层展开、点击跳源码和状态栏；`vscode.lm` 模型讲解取决于本机模型，未做专门质量评测。
 
-细节见 [`docs/接入指南.md`](docs/接入指南.md)、[`docs/开发进度.md`](docs/开发进度.md) 和 [`docs/版本档案-0.2.1.md`](docs/版本档案-0.2.1.md)。
+细节见 [`docs/接入指南.md`](docs/接入指南.md)、[`docs/开发进度.md`](docs/开发进度.md) 和 [`docs/版本档案-0.3.5.md`](docs/版本档案-0.3.5.md)。
 
 ## 参与贡献
 

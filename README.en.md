@@ -40,9 +40,14 @@ runtimetrail/
 │  ├─ protocol/       event schema, validation, symbols, folding, session rules
 │  ├─ daemon/         HTTP API, in-memory store, trace reconstruction, static index
 │  ├─ probe-web/      browser probe, Vite plugin, zero-config dev launcher
+│  ├─ py-probe/       Python runtime probe (sys.monitoring + PYTHONPATH)
+│  ├─ node-probe/     Node.js runtime probe (--require + Module._load)
+│  ├─ go-probe/       Go runtime library and go/ast instrumenter
+│  ├─ rust-probe/     Rust runtime crate and #[trace] attribute macro
+│  ├─ native-probe/   C / C++ XUNJI_BEGIN/END macros
 │  ├─ agent-java/     Java agent (ByteBuddy + MyBatis)
 │  ├─ vscode-xunji/   VS Code extension
-│  └─ desktop/        Electron desktop client
+│  └─ desktop/        Electron desktop client, language scan, auto integration
 ├─ scripts/           demo and real-project E2E
 ├─ docs/              protocol, integration guide, progress, version archive
 └─ package.json       npm workspaces root
@@ -100,8 +105,13 @@ A plain `java -jar` does not load the agent. The browser probe must also be inje
 | `@xunji/daemon` | HTTP API, in-memory store, reconstruction, dashboard, demo |
 | `@xunji/probe-web` | Browser probe v3; demo E2E passing |
 | `xunji-agent` | Spring Boot + MyBatis real-project trace verified |
+| `xunji-py-probe` | `sys.monitoring` runtime probe; verified on a long-running collector |
+| `xunji-node-probe` | `--require` preload; 4-step chain verified on the example project |
+| `xunji-go-probe` | Runtime library + `go/ast` instrumenter; example hits 2 source lines |
+| `xunji-rust-probe` | `#[trace]` attribute macro + thread-local stack |
+| `xunji-native-probe` | `XUNJI_BEGIN/END` macros + C++ RAII guard |
 | `xunji-vscode` | Trace tree, source jump, prompt copy, optional `vscode.lm` |
-| `@xunji/desktop` | Project reading, AI guide, traces, auto-integration on project open, NSIS installer |
+| `@xunji/desktop` | Project reading, AI guide, traces, language scan + five-language auto-integration on project open, NSIS installer |
 
 ## Privacy and security
 
@@ -117,7 +127,7 @@ A plain `java -jar` does not load the agent. The browser probe must also be inje
 - [Release process (Chinese)](docs/发布流程.md)
 - [Protocol v1](docs/protocol-v1.md)
 - [Integration guide (Chinese)](docs/接入指南.md)
-- [Version archive 0.2.1 (Chinese)](docs/版本档案-0.2.1.md)
+- [Version archive 0.3.5 (Chinese)](docs/版本档案-0.3.5.md)
 - [Desktop client](packages/desktop/README.md)
 - [Contributing](CONTRIBUTING.md)
 - [Security policy](SECURITY.md)
@@ -126,7 +136,7 @@ A plain `java -jar` does not load the agent. The browser probe must also be inje
 
 - Chinese product name: **循迹**
 - English repository/product name: **RuntimeTrail**
-- Existing code and protocol prefixes keep `xunji` (`@xunji/*`, `com.xunji.*`, `X-Xunji-*`) for compatibility in the 0.2.x line.
+- Existing code and protocol prefixes keep `xunji` (`@xunji/*`, `com.xunji.*`, `X-Xunji-*`) for compatibility in the 0.3.x line.
 
 ## License
 

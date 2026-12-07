@@ -53,7 +53,7 @@ export const SENSITIVE_KEYS = [
 
 export const REDACTED = '<redacted>';
 
-export type ProbeLang = 'js' | 'java' | 'node' | 'python' | 'go' | 'csharp';
+export type ProbeLang = 'js' | 'java' | 'node' | 'python' | 'go' | 'rust' | 'c' | 'csharp';
 export type ProbeKind = 'browser' | 'agent' | 'middleware' | 'cli';
 
 export interface ProbeInfo {

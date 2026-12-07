@@ -72,7 +72,7 @@ HTTP 头带产品前缀，是为了不和 OpenTelemetry 的 `traceparent` 等既
 |---|---|---|
 | `v` | 是 | 协议版本，当前 `1` |
 | `probe.id` | 是 | 探针实例标识，进程级唯一 |
-| `probe.lang` | 是 | `js` / `java` / `node` / `python` / `go` / `csharp` |
+| `probe.lang` | 是 | `js` / `java` / `node` / `python` / `go` / `rust` / `c` / `csharp`；C++ 复用 `c`（同一套原生探针） |
 | `probe.kind` | 是 | `browser` / `agent` / `middleware` / `cli` |
 | `traceId` | 是 | 一次用户操作的标识 |
 | `spanId` | 是 | 一个工作单元的标识 |

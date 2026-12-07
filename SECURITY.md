@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-The current public line is `0.2.x`. Security fixes are applied to the latest release.
+The current public line is `0.3.x`. Security fixes are applied to the latest release.
 
 ## Reporting a vulnerability
 

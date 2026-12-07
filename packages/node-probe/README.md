@@ -2,6 +2,16 @@
 
 不改业务代码，用 `--require` 预加载，采集项目内模块的导出函数与类方法。
 
+## 桌面端自动接入（推荐）
+
+装了 0.3.5 及以上的 Windows 客户端后，打开项目根目录即可，不用复制下面的命令：
+
+1. 客户端只读扫描项目，识别 Node 入口（`package.json` 的 `scripts.start` / `scripts.dev`、`index.js`、`main.js` 等）；
+2. 用 `npm run <script>` 启动，并通过 `NODE_OPTIONS=--require "<node-probe>/register.cjs"` 预加载探针；
+3. 接入向导的「语言成分」面板显示 Node 的文件数、角色、入口和运行状态，失败时可单语言重试或停止。
+
+只改子进程环境变量，不会写项目的 `package.json`，也不会新增依赖。下面的手动步骤适合排障、CI 或不用桌面端的场景。
+
 ## 接入
 
 ```powershell
@@ -20,8 +30,8 @@ node app.js
 | `XUNJI_NODE_ENABLE` | `1` | 设 `0` 关闭 |
 | `XUNJI_DAEMON` | `http://127.0.0.1:9527` | 守护进程地址 |
 | `XUNJI_NODE_ROOTS` | 当前工作目录 | 采集范围，多个用 `;` 分隔 |
-| `XUNJI_NODE_ENTRY` | 空 | 轮次入口，命中时切断旧 trace、开新轨迹 |
-| `XUNJI_NODE_ENTRY_ONLY` | `1` | 只采入口及其下游，启动阶段不进轨迹 |
+| `XUNJI_NODE_ENTRY` | 空 | 轮次入口，命中时切断旧 trace、开新轨迹；为空时只有根调用开新轨迹，嵌套调用归并到父轨迹 |
+| `XUNJI_NODE_ENTRY_ONLY` | `1` | 只采入口及其下游，启动阶段不进轨迹；入口为空时不生效 |
 | `XUNJI_NODE_NAME` | `node` | 接入向导显示的探针名 |
 | `XUNJI_NODE_MAX_EVENTS` | `6000` | 单条轨迹事件上限 |
 
@@ -45,8 +55,16 @@ node app.js
 
 ```powershell
 cd packages/node-probe/examples
+$env:NODE_OPTIONS = '--require "D:\path\to\runtimetrail\packages\node-probe\register.cjs"'
+$env:XUNJI_NODE_ROOTS = (Get-Location).Path
+npm run start
+```
+
+示例的 `package.json` 里 `start` 是 `node run.cjs`；也可以跳过 npm，直接：
+
+```powershell
 $env:XUNJI_NODE_ROOTS=(Get-Location).Path; $env:XUNJI_NODE_ENTRY='main'
 node -r ..\register.cjs run.cjs
 ```
 
-期望在客户端看到 `执行 app#main`，4 步全部命中源码行。
+期望在客户端看到 1 条 `app#main` 轨迹、4 步全部命中源码行。

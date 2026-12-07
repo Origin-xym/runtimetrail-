@@ -9,6 +9,17 @@
 - **只采项目代码**：`XUNJI_PY_ROOTS` 之外的 `code` 对象在第一次回调时返回 `DISABLE`，标准库、第三方包、`site-packages`、`.venv` 都没有额外开销。
 - **async 友好**：`PY_YIELD` 不参与采集，协程 `await` 不会被误判成函数返回。
 
+## 桌面端自动接入（推荐）
+
+装了 0.3.5 及以上的 Windows 客户端后，打开项目根目录即可，不用手动设环境变量：
+
+1. 客户端只读扫描项目，识别 Python 入口（`main.py`、`app.py`、`manage.py`、`__main__.py` 等）；
+2. 用 `python -u <入口>` 启动，设置 `PYTHONPATH=<py-probe>` 和 `XUNJI_PY_DAEMON`，探针随解释器启动自动安装；
+3. `manage.py` 会自动补 `runserver --noreload`，避免 Django 重载进程重复上报；
+4. 接入向导的「语言成分」面板显示 Python 的文件数、角色、入口和运行状态，失败时可单语言重试或停止。
+
+客户端的 Python 运行时需要 3.12+；低于 3.12 时探针会打印一行提示后跳过，面板会标为未运行。下面的手动步骤适合排障、CI 或不用桌面端的场景。
+
 ## 快速接入
 
 ### 方式一：启动脚本注入（推荐）
@@ -48,7 +59,7 @@ with xunji_py_probe.span("订单同步"):
 | `XUNJI_PY_ENABLE` | `0` | 必须显式设为 `1` 才启用，避免误注入无关进程 |
 | `XUNJI_PY_DAEMON` | `http://127.0.0.1:9527` | 守护进程地址 |
 | `XUNJI_PY_ROOTS` | 当前工作目录 | 采集范围，多个目录用 `os.pathsep`（Windows 是 `;`）分隔 |
-| `XUNJI_PY_ENTRY` | 空 | 轮次入口，逗号分隔；命中时切断旧 trace、开启新轨迹。例如 `CollectorScheduler#run_once,_main` |
+| `XUNJI_PY_ENTRY` | 空 | 轮次入口，逗号分隔；命中时切断旧 trace、开启新轨迹。例如 `CollectorScheduler#run_once,_main`。为空时只有根调用开新轨迹，嵌套调用归并到父轨迹 |
 | `XUNJI_PY_NAME` | `python` | 探针显示名，会出现在接入向导里 |
 | `XUNJI_PY_MAX_EVENTS` | `6000` | 单条轨迹的事件上限，超出后只维护调用栈、不再上报 |
 | `XUNJI_PY_PROBE_ID` | `py-<pid>` | 固定探针 id，一般不用改 |

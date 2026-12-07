@@ -5,6 +5,17 @@ Go 编译成原生码，没有 `-javaagent` 那种运行时注入。这里给两
 1. **自动插桩**：`xunji-instrument` 用 `go/ast` 给带 `context.Context` 的函数插入 `Enter` / `defer`。
 2. **手动埋点**：直接调 `xunji.Enter(ctx, "pkg#Func")`。
 
+## 桌面端自动接入（推荐）
+
+装了 0.3.5 及以上的 Windows 客户端后，打开项目根目录即可，不用复制下面的命令：
+
+1. 客户端只读扫描项目，识别 `package main` 目录、`main.go` 与 `go.mod`；
+2. 把 `.go` 文件和 `go.mod` / `go.sum` 复制到 `%TEMP%\xunji-go-<hash>`，先用 `go build -o` 编译一次 `xunji-instrument`，再对副本插桩；
+3. 在副本里 `go mod edit -replace=xunji-probe=<go-probe>` 并 `go run`，**原项目目录不会被改动**；
+4. 接入向导的「语言成分」面板显示 Go 的文件数、入口和运行状态，失败时可单语言重试或停止。
+
+需要本机已装 Go（客户端会自动找 `go.exe`，找不到时面板标为「需手动」）。下面的手动步骤适合排障、CI 或不用桌面端的场景。
+
 ## 接入
 
 ```powershell
@@ -38,9 +49,9 @@ func summarize(ctx context.Context, platform string) int {
 | --- | --- | --- |
 | `XUNJI_GO_ENABLE` | `1` | 设 `0` 关闭 |
 | `XUNJI_DAEMON` | `http://127.0.0.1:9527` | 守护进程地址 |
-| `XUNJI_GO_ENTRY` | 空 | 入口，命中时开新轨迹 |
+| `XUNJI_GO_ENTRY` | 空 | 入口，命中时开新轨迹；为空时只有根调用开新轨迹，嵌套调用归并到父轨迹 |
 | `XUNJI_GO_ROOTS` | 空 | 采集范围，多个用 `;` 分隔；空表示不过滤 |
-| `XUNJI_GO_ENTRY_ONLY` | `1` | 只采入口及其下游 |
+| `XUNJI_GO_ENTRY_ONLY` | `1` | 只采入口及其下游；入口为空时不生效 |
 | `XUNJI_GO_NAME` | `go` | 探针名 |
 | `XUNJI_GO_MAX_EVENTS` | `6000` | 单条轨迹事件上限 |
 
