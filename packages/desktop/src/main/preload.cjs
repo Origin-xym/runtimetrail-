@@ -38,6 +38,8 @@ contextBridge.exposeInMainWorld('xunji', {
   integrationStart: (payload) => ipcRenderer.invoke('integration:start', payload),
   integrationStop: () => ipcRenderer.invoke('integration:stop'),
   integrationStatus: () => ipcRenderer.invoke('integration:status'),
+  integrationLangStart: (id) => ipcRenderer.invoke('integration:lang-start', id),
+  integrationLangStop: (id) => ipcRenderer.invoke('integration:lang-stop', id),
   integrationScanBackend: () => ipcRenderer.invoke('integration:scan-backend'),
   integrationInstallFrontend: () => ipcRenderer.invoke('integration:install-frontend'),
   onIntegrationEvent: (callback) => on('integration:event', callback),

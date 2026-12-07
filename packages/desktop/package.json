@@ -1,6 +1,6 @@
 {
   "name": "@xunji/desktop",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "private": true,
   "description": "循迹桌面客户端：AI 代码导读 + 运行轨迹",
   "author": "Xunji",
@@ -88,3 +88,4 @@
     }
   }
 }
+

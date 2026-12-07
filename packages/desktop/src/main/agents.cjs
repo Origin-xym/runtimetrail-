@@ -335,7 +335,9 @@ function killProcessTree(child) {
   if (!child || child.killed) return;
   if (process.platform === 'win32' && child.pid) {
     try {
-      spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true });
+      const root = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
+      const exe = path.join(root, 'System32', 'taskkill.exe');
+      spawn(fs.existsSync(exe) ? exe : 'taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true });
     } catch {
       try { child.kill(); } catch { /* ignore */ }
     }

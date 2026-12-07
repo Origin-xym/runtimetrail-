@@ -16,6 +16,8 @@ const path = require('path');
 const net = require('net');
 const { spawn } = require('child_process');
 const agentCli = require('./agents.cjs');
+const languages = require('./languages.cjs');
+const langRun = require('./lang-run.cjs');
 
 const APP_NAME = '循迹';
 const APP_ID = 'Xunji';
@@ -49,6 +51,8 @@ let integrationTimer = null;
 let integrationFrontendChild = null;
 let integrationInstallChild = null;
 let integrationStarting = false;
+let integrationLangChildren = new Map();
+let integrationGeneration = 0;
 let attachJarCache = { source: '', target: '', mtimeMs: 0 };
 let integrationScanning = false;
 const aiControllers = new Map();
@@ -502,6 +506,7 @@ async function detectProject(root) {
 
   let fileCount = 0;
   await walkFiles(root, async () => { fileCount += 1; });
+  const languageScan = await languages.scan(root, { frontend, backend });
   return {
     name: nameFromRoot(root),
     root,
@@ -509,6 +514,12 @@ async function detectProject(root) {
     entryPoints: entryPoints.slice(0, 20),
     frontend,
     backend,
+    languages: languageScan.languages,
+    languageScan: {
+      scannedAt: languageScan.scannedAt,
+      totalFiles: languageScan.totalFiles,
+      truncated: languageScan.truncated
+    },
     fileCount
   };
 }
@@ -758,7 +769,7 @@ async function stopDaemon() {
   managedDaemon = null;
   if (process.platform === 'win32' && pid) {
     await new Promise((resolve) => {
-      const killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true });
+      const killer = spawn(taskkillPath(), ['/PID', String(pid), '/T', '/F'], { windowsHide: true });
       killer.on('close', resolve);
       killer.on('error', resolve);
     });
@@ -776,7 +787,9 @@ function integrationSnapshot() {
       root: '',
       projectName: '',
       daemonUrl: '',
+      daemonVersion: '',
       steps: {},
+      languages: [],
       frontend: null,
       backend: null,
       logs: []
@@ -789,7 +802,9 @@ function integrationSnapshot() {
     projectName: integration.projectName,
     startedAt: integration.startedAt,
     daemonUrl: integration.daemonUrl,
+    daemonVersion: integration.daemonVersion || '',
     steps: { ...integration.steps },
+    languages: (integration.languages || []).map((item) => ({ ...item })),
     frontend: integration.frontend ? { ...integration.frontend } : null,
     backend: integration.backend ? { ...integration.backend } : null,
     logs: integration.logs.slice(-160)
@@ -827,6 +842,14 @@ function setFrontendState(patch) {
 function setBackendState(patch) {
   if (!integration) return;
   integration.backend = { ...(integration.backend || {}), ...patch };
+  emitIntegration();
+}
+
+function setLanguageState(id, patch) {
+  if (!integration) return;
+  const item = (integration.languages || []).find((entry) => entry.id === id);
+  if (!item) return;
+  Object.assign(item, patch);
   emitIntegration();
 }
 
@@ -932,13 +955,27 @@ async function runAttacher(command, args, timeoutMs = 30000) {
   return runJavaAttacher(jar, command, args, timeoutMs);
 }
 
+function taskkillPath() {
+  const root = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
+  const file = path.join(root, 'System32', 'taskkill.exe');
+  return fs.existsSync(file) ? file : 'taskkill';
+}
+
 function killProcessTree(child) {
   if (!child || child.killed) return Promise.resolve();
   if (process.platform === 'win32' && child.pid) {
     return new Promise((resolve) => {
-      const killer = spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true });
-      killer.on('close', resolve);
-      killer.on('error', resolve);
+      const killer = spawn(taskkillPath(), ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true });
+      killer.on('close', (code) => {
+        if (code !== 0) {
+          try { process.kill(child.pid); } catch { /* ignore */ }
+        }
+        resolve();
+      });
+      killer.on('error', () => {
+        try { process.kill(child.pid); } catch { /* ignore */ }
+        resolve();
+      });
     });
   }
   try { child.kill('SIGTERM'); } catch { /* ignore */ }
@@ -1263,7 +1300,106 @@ function scheduleBackendScan() {
   }, 5000);
 }
 
+function languagePaths() {
+  const paths = runtimePaths();
+  return {
+    nodeProbe: paths.nodeProbe,
+    pyProbe: paths.pyProbe,
+    goProbe: paths.goProbe,
+    rustProbe: paths.rustProbe,
+    nativeProbe: paths.nativeProbe
+  };
+}
+
+async function startLanguage(id, token = integrationGeneration) {
+  if (token !== integrationGeneration) return null;
+  if (!integration || !integration.active) return null;
+  const item = (integration.languages || []).find((entry) => entry.id === id);
+  if (!item || item.id === 'java') return null;
+  if (!item.auto) {
+    setLanguageState(id, { status: 'manual', message: item.reason || '需要手动接入' });
+    setIntegrationStep(`lang:${id}`, 'skip', item.reason || '需要手动接入');
+    return null;
+  }
+  const existing = integrationLangChildren.get(id);
+  if (existing) {
+    integrationLangChildren.delete(id);
+    await existing.stop().catch(() => {});
+  }
+  setLanguageState(id, { status: 'starting', pid: 0, message: '正在启动…' });
+  setIntegrationStep(`lang:${id}`, 'running', '正在启动');
+  integrationLog(`[${id}] ${item.entry && item.entry.label ? item.entry.label : '启动探针'}`);
+  try {
+    const handle = await langRun.start(item, {
+      root: integration.root,
+      daemonUrl: integration.daemonUrl,
+      paths: languagePaths(),
+      log: (message) => integrationLog(String(message)),
+      onClose: (code) => {
+        integrationLangChildren.delete(id);
+        if (!integration || !integration.active) return;
+        const ok = code === 0;
+        setLanguageState(id, {
+          status: ok ? 'done' : 'error',
+          pid: 0,
+          message: ok ? '已运行并退出' : `退出码 ${code}`
+        });
+        setIntegrationStep(`lang:${id}`, ok ? 'ok' : 'error', ok ? '已运行并退出' : `退出码 ${code}`);
+        integrationLog(`[${id}] 进程退出，代码 ${code}`);
+      }
+    });
+    if (token !== integrationGeneration) {
+      await handle.stop().catch(() => {});
+      return null;
+    }
+    integrationLangChildren.set(id, handle);
+    const pid = handle.child && handle.child.pid ? handle.child.pid : 0;
+    setLanguageState(id, { status: 'running', pid, message: '运行中' });
+    setIntegrationStep(`lang:${id}`, 'ok', pid ? `运行中 PID ${pid}` : '运行中');
+    integrationLog(`[${id}] 已启动${pid ? `，PID ${pid}` : ''}`);
+    return handle;
+  } catch (err) {
+    const message = String(err && err.message ? err.message : err);
+    setLanguageState(id, { status: 'error', pid: 0, message });
+    setIntegrationStep(`lang:${id}`, 'error', message);
+    integrationLog(`[${id}] 启动失败：${message}`);
+    return null;
+  }
+}
+
+async function startLanguages(token = integrationGeneration) {
+  const items = (integration && integration.languages ? integration.languages : []).filter((item) => item.id !== 'java');
+  for (const item of items) {
+    if (token !== integrationGeneration || !integration || !integration.active) return;
+    if (!item.auto) {
+      setLanguageState(item.id, { status: 'manual', message: item.reason || '需要手动接入' });
+      setIntegrationStep(`lang:${item.id}`, 'skip', item.reason || '需要手动接入');
+      continue;
+    }
+    await startLanguage(item.id, token);
+  }
+}
+
+async function stopLanguage(id) {
+  const handle = integrationLangChildren.get(id);
+  if (!handle) return false;
+  integrationLangChildren.delete(id);
+  await handle.stop().catch(() => {});
+  setLanguageState(id, { status: 'stopped', pid: 0, message: '已停止' });
+  setIntegrationStep(`lang:${id}`, 'skip', '已停止');
+  return true;
+}
+
+async function stopLanguages() {
+  const ids = [...integrationLangChildren.keys()];
+  for (const id of ids) {
+    await stopLanguage(id);
+  }
+}
+
 async function stopIntegration() {
+  integrationGeneration += 1;
+  await stopLanguages();
   if (integrationTimer) {
     clearInterval(integrationTimer);
     integrationTimer = null;
@@ -1310,27 +1446,54 @@ async function autoIntegrate(rootInput) {
     projectName: project.name,
     startedAt: new Date().toISOString(),
     daemonUrl: '',
+    daemonVersion: '',
     steps: {
       daemon: { status: 'running', text: '正在启动守护进程' },
       frontend: { status: 'pending', text: '等待检测前端' },
-      backend: { status: 'pending', text: '等待检测后端' }
+      backend: { status: 'pending', text: '等待检测后端' },
+      ...Object.fromEntries((project.languages || [])
+        .filter((item) => item.id !== 'java')
+        .map((item) => [`lang:${item.id}`, { status: 'pending', text: '等待启动' }]))
     },
+    languages: (project.languages || []).map((item) => ({
+      ...item,
+      status: item.id === 'java' ? 'agent' : (item.auto ? 'pending' : 'manual'),
+      message: item.id === 'java' ? '由 Java Agent 接入' : (item.auto ? '等待启动' : (item.reason || '需要手动接入'))
+    })),
     frontend: null,
     backend: { status: 'idle', candidates: [] },
     logs: []
   };
+  integrationGeneration += 1;
+  const generation = integrationGeneration;
   emitIntegration();
   integrationLog(`开始自动接入：${project.name}`);
   integrationLog(`项目根目录：${root}`);
+  const detectedLangs = (project.languages || []).map((item) => `${item.label}(${item.files})`).join(' / ');
+  integrationLog(`语言成分：${detectedLangs || '未检测到'}`);
 
   try {
     const cfg = loadConfig();
     const daemon = await startDaemon(cfg.daemonPort, root);
     integration.daemonUrl = daemon.url;
-    setIntegrationStep('daemon', 'ok', `守护进程在线 ${daemon.url}`);
-    integrationLog(`守护进程在线：${daemon.url}`);
+    integration.daemonVersion = (daemon.status && daemon.status.version) || '';
+    const clientVersion = app.getVersion();
+    if (integration.daemonVersion && integration.daemonVersion !== clientVersion) {
+      setIntegrationStep('daemon', 'warn', `在线 ${daemon.url} · 守护进程 ${integration.daemonVersion} ≠ 客户端 ${clientVersion}`);
+      integrationLog(`守护进程版本 ${integration.daemonVersion} 与客户端 ${clientVersion} 不一致；升级后首次使用请先停止守护进程再重新自动接入，否则索引可能缺失。`);
+    } else if (daemon.workspaceError) {
+      setIntegrationStep('daemon', 'warn', `在线 ${daemon.url} · 工作区同步失败`);
+      integrationLog(`守护进程工作区同步失败：${daemon.workspaceError}`);
+    } else {
+      setIntegrationStep('daemon', 'ok', `守护进程在线 ${daemon.url}`);
+      integrationLog(`守护进程在线：${daemon.url}`);
+    }
 
     await startFrontendProbe(project, daemon);
+
+    startLanguages(generation).catch((err) => {
+      integrationLog(`语言探针启动异常：${String(err && err.message ? err.message : err)}`);
+    });
 
     if (project.backend) {
       setIntegrationStep('backend', 'waiting', '等待后端 JVM');
@@ -1718,6 +1881,14 @@ function registerIpc() {
   });
   ipcMain.handle('integration:stop', () => stopIntegration());
   ipcMain.handle('integration:status', () => integrationSnapshot());
+  ipcMain.handle('integration:lang-start', async (_event, id) => {
+    await startLanguage(String(id || ''));
+    return integrationSnapshot();
+  });
+  ipcMain.handle('integration:lang-stop', async (_event, id) => {
+    await stopLanguage(String(id || ''));
+    return integrationSnapshot();
+  });
   ipcMain.handle('integration:scan-backend', () => scanBackend(true));
   ipcMain.handle('integration:install-frontend', () => installFrontendDeps());
   ipcMain.handle('daemon:workspace', async (_event, payload) => {
@@ -1819,11 +1990,22 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 
-app.on('before-quit', () => {
-  stopIntegration().catch(() => {});
-  if (managedDaemon && managedDaemon.child && managedDaemon.child.pid) {
-    try {
-      spawn('taskkill', ['/PID', String(managedDaemon.child.pid), '/T', '/F'], { windowsHide: true });
-    } catch { /* ignore */ }
-  }
+let quitting = false;
+
+app.on('before-quit', (event) => {
+  if (quitting) return;
+  event.preventDefault();
+  quitting = true;
+  const finish = () => {
+    if (managedDaemon && managedDaemon.child && managedDaemon.child.pid) {
+      try {
+        spawn(taskkillPath(), ['/PID', String(managedDaemon.child.pid), '/T', '/F'], { windowsHide: true });
+      } catch { /* ignore */ }
+    }
+    app.quit();
+  };
+  Promise.race([
+    stopIntegration().catch(() => {}),
+    new Promise((resolve) => setTimeout(resolve, 3000))
+  ]).finally(finish);
 });

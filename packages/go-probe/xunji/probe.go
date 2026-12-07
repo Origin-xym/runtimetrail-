@@ -169,13 +169,13 @@ func Enter(ctx context.Context, name string) (context.Context, func(error)) {
 	parent := fromCtx(ctx)
 	var cur *spanCtx
 	if parent != nil {
-		if entryOnly && isEntry(name) {
+		if entryOnly && len(entries) > 0 && isEntry(name) {
 			cur = &spanCtx{traceID: newID("g"), spanID: newID("s")}
 		} else {
 			cur = &spanCtx{traceID: parent.traceID, spanID: newID("s")}
 		}
 	} else {
-		if entryOnly && !isEntry(name) {
+		if entryOnly && len(entries) > 0 && !isEntry(name) {
 			return ctx, func(error) {}
 		}
 		cur = &spanCtx{traceID: newID("g"), spanID: newID("s")}

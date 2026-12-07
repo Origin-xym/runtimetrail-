@@ -219,12 +219,12 @@ function flush(force) {
 function enterSpan(symbol, args) {
   const store = als.getStore();
   if (store) {
-    if (ENTRY_ONLY && isEntry(symbol)) {
+    if (ENTRY_ONLY && ENTRIES.size > 0 && isEntry(symbol)) {
       return { traceId: newId('n'), spanId: newId('s'), parentSpanId: undefined, fresh: true };
     }
     return { traceId: store.traceId, spanId: newId('s'), parentSpanId: store.spanId, fresh: false };
   }
-  if (ENTRY_ONLY && !isEntry(symbol)) return null;
+  if (ENTRY_ONLY && ENTRIES.size > 0 && !isEntry(symbol)) return null;
   return { traceId: newId('n'), spanId: newId('s'), parentSpanId: undefined, fresh: true };
 }
 

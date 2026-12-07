@@ -18,11 +18,13 @@ Windows 安装包和独立 Java Agent 发布在 [GitHub Releases](../../releases
 
 安装并打开循迹后，选择一个项目根目录即可，不再需要逐条复制命令：
 
-1. 自动启动本机守护进程，并把项目设为源码工作区；
-2. 自动识别 Vite 前端，用带浏览器探针的启动器起 dev server；
-3. 持续扫描项目根目录下的 Java 进程，发现后端 JVM 后自动附加 Agent；后端晚启动也会等它。
+1. 自动扫描项目语言成分：Node / Python / Go / Rust / C / C++ / Java 的文件数、角色与入口；
+2. 自动启动本机守护进程，并把项目设为源码工作区；
+3. 自动识别 Vite 前端，用带浏览器探针的启动器起 dev server；
+4. 对能自动运行的语言，在临时副本里注入探针并启动（Node `--require`、Python `PYTHONPATH`、Go AST 插桩、Rust `#[trace]`、C/C++ 宏插桩），不改项目源码；接入页显示每种语言的状态，可单独重试或停止；
+5. 持续扫描项目根目录下的 Java 进程，发现后端 JVM 后自动附加 Agent；后端晚启动也会等它。
 
-依赖未安装时会提示一次「安装依赖并启动」，不会偷偷改项目的 lockfile。原有手动命令收进「接入向导 → 高级」，只用于排障。
+依赖未安装时会提示一次「安装依赖并启动」，不会偷偷改项目的 lockfile。CMake / Make / Meson 工程、C 与 C++ 混编等暂不自动编译的工程，会在语言成分面板标为「需手动」并给出原因。原有手动命令收进「接入向导 → 高级」，只用于排障。
 
 ## 五层结构
 
@@ -53,7 +55,7 @@ Windows 安装包和独立 Java Agent 发布在 [GitHub Releases](../../releases
 | `xunji-rust-probe` Rust 探针 | 完成；`#[trace]` 属性宏 + thread_local 栈 |
 | `xunji-native-probe` C/C++ 探针 | 完成；`XUNJI_BEGIN/END` 宏 + C++ RAII |
 | `xunji-vscode` VS Code 插件 | 完成；时间轴 / 跳源码 / 复制提示词 / 可选 `vscode.lm`；Extension Host 冒烟与 1.149.0 真机回归均通过 |
-| `@xunji/desktop` 桌面客户端 | 完成；项目阅读 / AI 导读 / 轨迹台 / 本机 Agent（CodeBuddy / 豆包 CLI）/ 打开即自动接入 / NSIS 安装包，内置守护进程与 Agent |
+| `@xunji/desktop` 桌面客户端 | 完成；项目阅读 / AI 导读 / 轨迹台 / 本机 Agent（CodeBuddy / 豆包 CLI）/ 语言成分扫描 + 五语言自动接入 / NSIS 安装包，内置守护进程与 Agent |
 | 大模型讲解 | 插件内可选接入 + 提示词降级；桌面端支持任意 OpenAI 兼容接口，尚未做专门的讲解质量评测 |
 
 ## 快速开始
@@ -177,7 +179,7 @@ go run xunji-probe/cmd/xunji-instrument -dir ./internal -probe xunji-probe/xunji
 # XUNJI_BEGIN(); ... XUNJI_END();  并链接 xunji_probe.c（Windows 加 -lws2_32）
 ```
 
-四者都支持 `XUNJI_*_ENTRY` 指定轮次入口、`XUNJI_DAEMON` 指定守护进程。逐项说明见 [`docs/接入指南.md`](docs/接入指南.md) 3.8–3.11 与各探针 README。
+四者都支持 `XUNJI_*_ENTRY` 指定轮次入口、`XUNJI_DAEMON` 指定守护进程。桌面端打开项目时会自动扫描并启动这几种语言，无需执行上面的命令；逐项说明见 [`docs/接入指南.md`](docs/接入指南.md) 3.8–3.11 与各探针 README。
 
 ### 7. 运行 VS Code 插件
 
@@ -269,6 +271,7 @@ runtimetrail/
 - 静态索引是轻量词法扫描，不是完整编译器前端；泛型/多行声明已覆盖，但 Lombok 生成的方法没有源码行，只能退到类声明行。
 - Python 探针需要 3.12+ 的 `sys.monitoring`；`asyncio.create_task` 新开的任务暂不继承父 trace，`XUNJI_PY_ENTRY` 才会给它开新轨迹。
 - Node 探针只覆盖 CommonJS `require`，ESM 的具名导入不经过 `Module._load`；只采集导出函数和类原型方法。
+- 桌面端自动接入只覆盖「有明确入口」的语言工程；CMake / Make / Meson 的 C/C++ 工程、C 与 C++ 混编、Rust workspace 根目录会在接入页标为「需手动」，需要按文档手动接入。
 - Go 探针只插桩带 `context.Context` 的函数；Rust 探针的 thread_local 栈在 `async` 任务间会串上下文，异步函数建议改用手动 `enter`。C/C++ 必须手动加 `XUNJI_BEGIN/END`，C 里提前 `return` 需自己补 `XUNJI_END()`。
 - VS Code 插件的 TreeView 已在 1.149.0 真机验证轨迹列表、逐层展开、点击跳源码和状态栏；`vscode.lm` 模型讲解取决于本机模型，未做专门质量评测。
 

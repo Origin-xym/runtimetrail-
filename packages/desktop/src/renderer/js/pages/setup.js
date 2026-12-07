@@ -17,7 +17,8 @@ function autoPanelHtml() {
   return `<section class="panel setup-auto">
     <div class="panel-head"><h2>自动接入</h2><span class="badge" id="autoStatusBadge">未开始</span></div>
     <div class="panel-body">
-      <p class="faint small" style="line-height:1.7;margin:0 0 10px">打开项目后自动启动守护进程和带探针的 Vite，并持续等待后端 JVM；检测到后自动附加 Java Agent。整个过程不需要逐条复制命令。</p>
+      <p class="faint small" style="line-height:1.7;margin:0 0 10px">打开项目后先扫描语言成分，再自动启动守护进程、带探针的 Vite，以及 Node / Python / Go / Rust / C 中能自动接管的探针；检测到后端 JVM 后自动附加 Java Agent。整个过程不需要逐条复制命令。</p>
+      <div class="auto-langs" id="autoLangs"></div>
       <div class="auto-steps" id="autoSteps"></div>
       <div class="row" style="flex-wrap:wrap">
         <button class="btn primary small" id="autoStart">开始自动接入</button>
@@ -40,6 +41,54 @@ function autoStepClass(status) {
   return '';
 }
 
+function langStatusMeta(item) {
+  const status = item.status || (item.auto ? 'pending' : 'manual');
+  const map = {
+    running: ['running', '运行中', 'dot-ok'],
+    starting: ['running', '启动中', 'dot-idle'],
+    pending: ['', '等待', 'dot-idle'],
+    done: ['ok', '已运行', 'dot-ok'],
+    error: ['err', '失败', 'dot-err'],
+    manual: ['warn', '需手动', 'dot-idle'],
+    stopped: ['', '已停止', 'dot-idle'],
+    agent: ['ok', 'Agent 接入', 'dot-ok']
+  };
+  const meta = map[status] || ['', status, 'dot-idle'];
+  return { status, cls: meta[0], label: meta[1], dot: meta[2] };
+}
+
+function renderLanguageList(snapshot) {
+  const el = document.getElementById('autoLangs');
+  if (!el) return;
+  const fromSnapshot = snapshot && Array.isArray(snapshot.languages) && snapshot.languages.length
+    ? snapshot.languages
+    : null;
+  const list = fromSnapshot || (state.project && state.project.languages) || [];
+  if (!list.length) {
+    el.innerHTML = '<p class="faint small" style="margin:0 0 4px">选中项目后会自动扫描语言成分。</p>';
+    return;
+  }
+  el.innerHTML = list.map((item) => {
+    const meta = langStatusMeta(item);
+    const entry = item.entry && item.entry.label ? item.entry.label : '未找到可运行入口';
+    const canRetry = item.auto && ['error', 'stopped', 'done'].includes(meta.status);
+    const canStop = meta.status === 'running' || meta.status === 'starting';
+    return `<div class="lang-item ${meta.cls}">
+      <div class="lang-main">
+        <span class="badge accent">${esc(item.label)}</span>
+        <span class="lang-meta">${item.files || 0} 个文件 · ${esc(item.role || '')}</span>
+      </div>
+      <div class="lang-side">
+        <span class="dot ${meta.dot}"></span><span>${esc(meta.label)}</span>
+        ${canRetry ? `<button class="btn tiny" data-lang-run="${esc(item.id)}">重试</button>` : ''}
+        ${canStop ? `<button class="btn tiny ghost" data-lang-stop="${esc(item.id)}">停止</button>` : ''}
+      </div>
+      <div class="lang-entry mono" title="${esc(entry)}">${esc(entry)}</div>
+      ${item.auto ? '' : `<div class="lang-reason">${esc(item.reason || '需要手动接入')}</div>`}
+    </div>`;
+  }).join('');
+}
+
 function renderAutoState(snapshot) {
   const it = snapshot || {};
   const badge = document.getElementById('autoStatusBadge');
@@ -52,6 +101,8 @@ function renderAutoState(snapshot) {
   const openBtn = document.getElementById('autoOpen');
   if (!badge || !stepsEl) return;
 
+  renderLanguageList(it);
+
   const labels = {
     idle: '未开始', starting: '启动中', running: '运行中',
     stopped: '已停止', error: '失败'
@@ -60,10 +111,14 @@ function renderAutoState(snapshot) {
   badge.className = `badge ${badgeClass}`.trim();
   badge.textContent = labels[it.status] || it.status || '未开始';
 
+  const langSteps = (it.languages || [])
+    .filter((item) => item.id !== 'java' && item.auto)
+    .map((item) => [`lang:${item.id}`, `${item.label} 探针`]);
   const defs = [
     ['daemon', '守护进程'],
     ['frontend', '浏览器探针'],
-    ['backend', 'Java Agent']
+    ['backend', 'Java Agent'],
+    ...langSteps
   ];
   stepsEl.innerHTML = defs.map(([key, label]) => {
     const step = (it.steps && it.steps[key]) || { status: 'pending', text: '等待' };
@@ -90,7 +145,13 @@ function renderAutoState(snapshot) {
   if (hintEl) {
     const frontend = it.frontend || {};
     const backend = it.backend || {};
-    if (frontend.status === 'needs-install') {
+    const langs = it.languages || [];
+    const failedLangs = langs.filter((item) => item.status === 'error');
+    const runningLangs = langs.filter((item) => item.status === 'running');
+    const autoLangs = langs.filter((item) => item.auto && item.id !== 'java');
+    if (failedLangs.length) {
+      hintEl.textContent = `${failedLangs.map((item) => item.label).join('、')} 探针启动失败：${failedLangs[0].message || '查看日志'}。修复依赖或入口后可点「重试」。`;
+    } else if (frontend.status === 'needs-install') {
       hintEl.textContent = `前端目录：${frontend.root || '未识别'}。依赖未安装，点「安装依赖并启动」即可，不会修改 lockfile。`;
     } else if (backend.status === 'attached') {
       hintEl.textContent = `后端 Agent 已附加${backend.pid ? `（PID ${backend.pid}）` : ''}。触发一次页面操作或请求，就能看到 jvm-* 轨迹。`;
@@ -98,8 +159,18 @@ function renderAutoState(snapshot) {
       hintEl.textContent = '后端还没有启动。按你平时的方式启动后端即可，循迹每 5 秒扫描一次，检测到后自动附加 Agent。';
     } else if (frontend.status === 'running') {
       hintEl.textContent = `前端探针已启动：${autoFrontendUrl}。页面里的请求会自动带上 trace id。`;
+    } else if (runningLangs.length) {
+      hintEl.textContent = `已自动启动 ${runningLangs.map((item) => item.label).join(' / ')} 探针。操作项目里的功能，就会产生对应语言的轨迹。`;
+    } else if (langs.some((item) => item.status === 'done')) {
+      const done = langs.filter((item) => item.status === 'done').map((item) => item.label).join(' / ');
+      hintEl.textContent = `已完成 ${done} 探针的自动运行，轨迹已生成；常驻服务会保持「运行中」。`;
+    } else if (langs.length) {
+      const manual = langs.filter((item) => !item.auto && item.id !== 'java');
+      hintEl.textContent = manual.length
+        ? `检测到 ${langs.map((item) => item.label).join(' / ')}；可自动接入 ${autoLangs.length} 个，${manual.map((item) => item.label).join('、')} 需要手动处理（原因见上方）。`
+        : `检测到 ${langs.map((item) => item.label).join(' / ')}，打开项目后会自动接入。`;
     } else {
-      hintEl.textContent = '自动接入会在打开项目时启动；也可以在这里手动重新开始。';
+      hintEl.textContent = '打开项目后自动扫描语言成分并接入；也可以在这里手动重新开始。';
     }
   }
 }
@@ -233,7 +304,7 @@ async function refreshLogs() {
 export async function renderSetupPage(container) {
   if (logCleanup) { logCleanup(); logCleanup = null; }
   if (autoCleanup) { autoCleanup(); autoCleanup = null; }
-  setTopbar('接入向导', '打开项目后自动启动守护进程、前端探针，并等待后端 JVM', '<button class="btn small" id="setupCheck">重新检查</button>');
+  setTopbar('接入向导', '打开项目后自动扫描语言成分、启动探针，并等待后端 JVM', '<button class="btn small" id="setupCheck">重新检查</button>');
   let paths = state.paths;
   if (!paths && hasBridge()) {
     try {
@@ -320,7 +391,7 @@ export async function renderSetupPage(container) {
         <div class="panel-head"><h2>⑤ Node / Go / Rust / C</h2><span class="badge accent">四种接入</span></div>
         <div class="panel-body">
           <div class="step-title"><span class="step-no">5</span><span>Node 预加载 · Go 自动插桩 · Rust 属性宏 · C 头文件宏</span></div>
-          <p class="faint small" style="line-height:1.7;margin:0 0 9px">Node 与 Python 一样冷启动注入；Go / Rust / C 编译成原生码，没有运行时注入，分别用插桩工具、属性宏和函数宏。四者的符号规则都是「文件/包 + # + 函数名」。</p>
+          <p class="faint small" style="line-height:1.7;margin:0 0 9px">这四种语言现在默认由「自动接入」直接启动，选中项目后会自动判断语言成分并接入，不需要手工执行下面的命令；只有排障或不想让客户端代管时才用。Node 与 Python 一样冷启动注入；Go / Rust / C 编译成原生码，没有运行时注入，分别用插桩工具、属性宏和函数宏，自动接入会在临时副本里完成，不改你的源码。四者的符号规则都是「文件/包 + # + 函数名」。</p>
           ${codeBlock('cmdOther', otherLangsCommand(paths))}
           <div class="setup-note">探针目录：Node <span class="mono">${esc(paths.nodeProbe || '未找到')}</span>；Go <span class="mono">${esc(paths.goProbe || '未找到')}</span>；Rust <span class="mono">${esc(paths.rustProbe || '未找到')}</span>；C <span class="mono">${esc(paths.nativeProbe || '未找到')}</span>。</div>
         </div>
@@ -384,6 +455,27 @@ export async function renderSetupPage(container) {
       toast(`扫描失败：${err.message || err}`, 'err');
     }
   });
+  const langEl = document.getElementById('autoLangs');
+  if (langEl) {
+    langEl.addEventListener('click', async (event) => {
+      const runBtn = event.target.closest('[data-lang-run]');
+      const stopBtn = event.target.closest('[data-lang-stop]');
+      if ((!runBtn && !stopBtn) || !hasBridge()) return;
+      const id = (runBtn || stopBtn).dataset.langRun || (runBtn || stopBtn).dataset.langStop;
+      try {
+        if (runBtn) {
+          await bridge().integrationLangStart(id);
+          toast('已重新启动语言探针', 'ok');
+        } else {
+          await bridge().integrationLangStop(id);
+          toast('已停止语言探针', 'ok');
+        }
+        await loadStatus();
+      } catch (err) {
+        toast(`操作失败：${err.message || err}`, 'err');
+      }
+    });
+  }
   document.getElementById('setupStart').addEventListener('click', async () => {
     const result = await startDaemon();
     if (result) await loadStatus();

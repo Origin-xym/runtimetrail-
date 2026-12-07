@@ -57,6 +57,7 @@ typedef struct {
 
 static xunji_config g_cfg;
 static int g_inited = 0;
+static int g_stopped = 0;
 static long long g_seq = 0;
 static long long g_start_ms = 0;
 static long long g_dropped = 0;
@@ -295,6 +296,7 @@ void xunji_probe_init(void) {
     snprintf(g_cfg.entries, sizeof(g_cfg.entries), "%s", env_or("XUNJI_NATIVE_ENTRY", ""));
     g_start_ms = now_ms();
     g_last_flush_ms = g_start_ms;
+    atexit(xunji_probe_shutdown);
     if (g_cfg.enabled) {
         char hello[XUNJI_EVENT_MAX];
         envelope(hello, sizeof(hello), "probe.hello", "-", "-", NULL, NULL, 0);
@@ -303,7 +305,8 @@ void xunji_probe_init(void) {
 }
 
 void xunji_probe_shutdown(void) {
-    if (!g_cfg.enabled) return;
+    if (!g_cfg.enabled || g_stopped) return;
+    g_stopped = 1;
     char bye[XUNJI_EVENT_MAX];
     envelope(bye, sizeof(bye), "probe.bye", "-", "-", NULL, NULL, 0);
     push_event(bye);
@@ -331,7 +334,7 @@ int xunji_enter(xunji_frame *f, const char *file, const char *fn) {
     xunji_ctx *cur = &g_ctx;
     char trace[32], span[32];
     if (cur->depth > 0) {
-        if (g_cfg.entry_only && is_entry(symbol)) {
+        if (g_cfg.entry_only && g_cfg.entries[0] && is_entry(symbol)) {
             make_id(trace, sizeof(trace), 'c');
             make_id(span, sizeof(span), 's');
         } else {
@@ -339,7 +342,7 @@ int xunji_enter(xunji_frame *f, const char *file, const char *fn) {
             make_id(span, sizeof(span), 's');
         }
     } else {
-        if (g_cfg.entry_only && !is_entry(symbol)) return 0;
+        if (g_cfg.entry_only && g_cfg.entries[0] && !is_entry(symbol)) return 0;
         make_id(trace, sizeof(trace), 'c');
         make_id(span, sizeof(span), 's');
     }

@@ -256,7 +256,7 @@ pub fn enter_typed(file: &'static str, name: &'static str, type_name: Option<&st
     let parent = STACK.with(|s| s.borrow().clone());
 
     let ctx = match &parent {
-        Some(p) if !(cfg.entry_only && is_entry(&symbol)) => Ctx {
+        Some(p) if !(cfg.entry_only && !cfg.entries.is_empty() && is_entry(&symbol)) => Ctx {
             trace_id: p.trace_id.clone(),
             span_id: next_id('s'),
         },
@@ -265,7 +265,7 @@ pub fn enter_typed(file: &'static str, name: &'static str, type_name: Option<&st
             span_id: next_id('s'),
         },
         None => {
-            if cfg.entry_only && !is_entry(&symbol) {
+            if cfg.entry_only && !cfg.entries.is_empty() && !is_entry(&symbol) {
                 return Guard { ctx: None, prev: None, symbol, start: Instant::now() };
             }
             Ctx { trace_id: next_id('r'), span_id: next_id('s') }

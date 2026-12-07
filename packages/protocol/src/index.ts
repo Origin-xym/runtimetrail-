@@ -5,4 +5,5 @@ export * from './folding.js';
 export * from './session.js';
 export * from './views.js';
 
-export const XUNJI_VERSION = '0.3.4';
+export const XUNJI_VERSION = '0.3.5';
+
