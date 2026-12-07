@@ -35,6 +35,8 @@ xunji-probe = { path = "D:/path/to/runtimetrail/packages/rust-probe/xunji" }
 
 宏在 `xunji-probe` 里已经 `pub use`，直接用 `#[xunji_probe::trace]` 或 `use xunji_probe::trace;` 均可。
 
+仓库自带 `.cargo/config.toml` 指向 rsproxy 镜像；不在国内或想走官方源，删掉该文件即可。
+
 ## 环境变量
 
 | 变量 | 默认 | 说明 |
