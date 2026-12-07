@@ -23,7 +23,7 @@
     "build:ext": "npm run build -w xunji-vscode",
     "start": "node packages/daemon/dist/cli.js",
     "demo": "node packages/daemon/dist/cli.js --port 9527",
-    "test": "npm run build && node --test packages/protocol/dist/test/*.test.js packages/daemon/dist/test/*.test.js",
+    "test": "npm run build && node --test packages/protocol/dist/test/folding.test.js packages/protocol/dist/test/redact.test.js packages/protocol/dist/test/session.test.js packages/protocol/dist/test/symbols.test.js packages/daemon/dist/test/daemon.test.js",
     "agent:build": "mvn -q -f packages/agent-java/pom.xml clean package -Dmaven.test.skip=true",
     "pack:win": "npm run build && npm run agent:build && npm run pack -w @xunji/desktop",
     "e2e": "node scripts/e2e-demo.mjs",
