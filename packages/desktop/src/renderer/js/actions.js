@@ -70,6 +70,12 @@ export async function applyProject(project, { nav = true, sync = true } = {}) {
       if (state.daemon && state.daemon.connected) toast(`同步守护进程工作区失败：${err.message || err}`, 'warn');
     });
   }
+
+  if (state.config && state.config.autoIntegrate !== false) {
+    startIntegration({ silent: false }).catch((err) => {
+      toast(`自动接入启动失败：${err.message || err}`, 'warn', 5000);
+    });
+  }
   return project;
 }
 
@@ -186,6 +192,24 @@ export async function startDaemon() {
     return result;
   } catch (err) {
     toast(`启动守护进程失败：${err.message || err}`, 'err');
+    return null;
+  }
+}
+
+export async function startIntegration({ silent = false } = {}) {
+  const root = projectRoot();
+  if (!root) {
+    if (!silent) toast('请先打开一个项目', 'warn');
+    return null;
+  }
+  if (!silent) toast('正在自动接入…', 'ok');
+  try {
+    const result = await bridge().integrationStart({ root });
+    setState({ integration: result });
+    if (!silent) toast('自动接入已启动', 'ok');
+    return result;
+  } catch (err) {
+    toast(`自动接入失败：${err.message || err}`, 'err', 6000);
     return null;
   }
 }

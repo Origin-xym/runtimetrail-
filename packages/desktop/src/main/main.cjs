@@ -13,6 +13,7 @@ const {
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
+const net = require('net');
 const { spawn } = require('child_process');
 const agentCli = require('./agents.cjs');
 
@@ -43,6 +44,13 @@ const BINARY_EXT = new Set([
 
 let mainWindow = null;
 let managedDaemon = null;
+let integration = null;
+let integrationTimer = null;
+let integrationFrontendChild = null;
+let integrationInstallChild = null;
+let integrationStarting = false;
+let attachJarCache = { source: '', target: '', mtimeMs: 0 };
+let integrationScanning = false;
 const aiControllers = new Map();
 const agentStates = new Map();
 
@@ -86,6 +94,7 @@ function defaultConfig() {
     theme: 'dark',
     daemonPort: 9527,
     daemonUrl: 'http://127.0.0.1:9527',
+    autoIntegrate: true,
     model: { baseUrl: '', model: '', apiKeyCipher: null },
     agents: [],
     activeAgentId: '',
@@ -144,6 +153,7 @@ function publicConfig() {
     theme: cfg.theme,
     daemonPort: cfg.daemonPort,
     daemonUrl: cfg.daemonUrl,
+    autoIntegrate: cfg.autoIntegrate !== false,
     model: {
       baseUrl: cfg.model.baseUrl || '',
       model: cfg.model.model || '',
@@ -743,6 +753,590 @@ async function stopDaemon() {
   return { stopped: true };
 }
 
+function integrationSnapshot() {
+  if (!integration) {
+    return {
+      active: false,
+      status: 'idle',
+      root: '',
+      projectName: '',
+      daemonUrl: '',
+      steps: {},
+      frontend: null,
+      backend: null,
+      logs: []
+    };
+  }
+  return {
+    active: Boolean(integration.active),
+    status: integration.status,
+    root: integration.root,
+    projectName: integration.projectName,
+    startedAt: integration.startedAt,
+    daemonUrl: integration.daemonUrl,
+    steps: { ...integration.steps },
+    frontend: integration.frontend ? { ...integration.frontend } : null,
+    backend: integration.backend ? { ...integration.backend } : null,
+    logs: integration.logs.slice(-160)
+  };
+}
+
+function emitIntegration() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('integration:event', integrationSnapshot());
+  }
+}
+
+function integrationLog(message) {
+  if (!integration) return;
+  const time = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  integration.logs.push(`[${time}] ${String(message || '')}`);
+  if (integration.logs.length > 400) {
+    integration.logs.splice(0, integration.logs.length - 400);
+  }
+  emitIntegration();
+}
+
+function setIntegrationStep(name, status, text) {
+  if (!integration) return;
+  integration.steps[name] = { status, text };
+  emitIntegration();
+}
+
+function setFrontendState(patch) {
+  if (!integration) return;
+  integration.frontend = { ...(integration.frontend || {}), ...patch };
+  emitIntegration();
+}
+
+function setBackendState(patch) {
+  if (!integration) return;
+  integration.backend = { ...(integration.backend || {}), ...patch };
+  emitIntegration();
+}
+
+function findFreePort(start = 5174, limit = 30) {
+  return new Promise((resolve) => {
+    let port = start;
+    const tryNext = () => {
+      if (port > start + limit) {
+        resolve(0);
+        return;
+      }
+      const server = net.createServer();
+      server.once('error', () => {
+        port += 1;
+        tryNext();
+      });
+      server.listen(port, '127.0.0.1', () => {
+        const picked = server.address().port;
+        server.close(() => resolve(picked));
+      });
+    };
+    tryNext();
+  });
+}
+
+function javaExecutable() {
+  const home = process.env.JAVA_HOME;
+  if (home) {
+    const candidate = path.join(home, 'bin', process.platform === 'win32' ? 'java.exe' : 'java');
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return process.platform === 'win32' ? 'java.exe' : 'java';
+}
+
+function agentJarForAttach() {
+  const jar = runtimePaths().agentJar;
+  if (!fs.existsSync(jar)) {
+    throw new Error(`找不到 Agent jar：${jar}\n请先执行 npm run agent:build，或重新安装客户端`);
+  }
+  if (!/[^\x00-\x7F]/.test(jar)) return jar;
+  const dir = path.join(app.getPath('temp'), 'xunji-agent');
+  fs.mkdirSync(dir, { recursive: true });
+  const target = path.join(dir, 'xunji-agent.jar');
+  const sourceStat = fs.statSync(jar);
+  if (attachJarCache.source === jar
+    && attachJarCache.target === target
+    && attachJarCache.mtimeMs === sourceStat.mtimeMs
+    && fs.existsSync(target)) {
+    return target;
+  }
+  fs.copyFileSync(jar, target);
+  attachJarCache = { source: jar, target, mtimeMs: sourceStat.mtimeMs };
+  return target;
+}
+
+function runJavaAttacher(jar, command, args, timeoutMs = 30000) {
+  if (!integration) return Promise.reject(new Error('自动接入未启动'));
+  return new Promise((resolve, reject) => {
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    const child = spawn(javaExecutable(), [
+      '-cp', jar,
+      'com.xunji.agent.Attacher',
+      command,
+      ...args
+    ], {
+      cwd: integration.root,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+    const finish = (err, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) reject(err);
+      else resolve(value);
+    };
+    const timer = setTimeout(() => {
+      try { child.kill(); } catch { /* ignore */ }
+      finish(new Error(`attach helper 超时（${command}）`));
+    }, timeoutMs);
+    child.stdout.on('data', (chunk) => { stdout += chunk.toString('utf8'); });
+    child.stderr.on('data', (chunk) => { stderr += chunk.toString('utf8'); });
+    child.on('error', (err) => {
+      const message = err && err.code === 'ENOENT'
+        ? '未找到 java。请安装 JDK 17+，并把 JAVA_HOME/bin 加入 PATH'
+        : String(err);
+      finish(new Error(message));
+    });
+    child.on('close', (code) => {
+      if (code === 0) {
+        finish(null, stdout.trim());
+      } else {
+        finish(new Error((stderr || stdout || `attach helper exit ${code}`).trim().slice(-2000)));
+      }
+    });
+  });
+}
+
+async function runAttacher(command, args, timeoutMs = 30000) {
+  const jar = agentJarForAttach();
+  return runJavaAttacher(jar, command, args, timeoutMs);
+}
+
+function killProcessTree(child) {
+  if (!child || child.killed) return Promise.resolve();
+  if (process.platform === 'win32' && child.pid) {
+    return new Promise((resolve) => {
+      const killer = spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true });
+      killer.on('close', resolve);
+      killer.on('error', resolve);
+    });
+  }
+  try { child.kill('SIGTERM'); } catch { /* ignore */ }
+  return Promise.resolve();
+}
+
+async function detectBackendPort(backend) {
+  if (!backend) return 8081;
+  const candidates = [
+    path.join(backend.root, 'src', 'main', 'resources', 'application.properties'),
+    path.join(backend.root, 'src', 'main', 'resources', 'application.yml'),
+    path.join(backend.root, 'src', 'main', 'resources', 'application.yaml'),
+    path.join(backend.root, 'application.properties'),
+    path.join(backend.root, 'application.yml')
+  ];
+  for (const file of candidates) {
+    const text = await readText(file);
+    if (!text) continue;
+    const match = text.match(/(?:server\.port\s*[:=]\s*|server:\s*[\s\S]{0,160}?port:\s*)(\d{2,5})/);
+    if (match) return Number(match[1]);
+  }
+  return 8081;
+}
+
+function frontendHasVite(frontend) {
+  if (!frontend) return false;
+  if (fs.existsSync(path.join(frontend.root, 'node_modules', 'vite', 'package.json'))) return true;
+  try {
+    require.resolve('vite/package.json', { paths: [frontend.root] });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function packageManagerFor(root) {
+  if (fs.existsSync(path.join(root, 'pnpm-lock.yaml'))) return 'pnpm';
+  if (fs.existsSync(path.join(root, 'yarn.lock'))) return 'yarn';
+  if (fs.existsSync(path.join(root, 'bun.lockb')) || fs.existsSync(path.join(root, 'bun.lock'))) return 'bun';
+  return 'npm';
+}
+
+function installCommandFor(pm) {
+  if (pm === 'pnpm') return { command: 'pnpm', args: ['install', '--lockfile=false'] };
+  if (pm === 'yarn') return { command: 'yarn', args: ['install', '--no-lockfile'] };
+  if (pm === 'bun') return { command: 'bun', args: ['install', '--no-save'] };
+  return { command: 'npm', args: ['install', '--no-package-lock', '--no-audit', '--no-fund'] };
+}
+
+async function startFrontendProbe(project, daemon) {
+  const frontend = project && project.frontend;
+  if (!frontend) {
+    setIntegrationStep('frontend', 'skip', '未识别 Vite 前端');
+    return;
+  }
+  if (!fs.existsSync(path.join(frontend.root, 'package.json'))) {
+    setIntegrationStep('frontend', 'error', '前端缺少 package.json');
+    integrationLog(`前端目录无效：${frontend.root}`);
+    return;
+  }
+  if (!frontendHasVite(frontend)) {
+    setFrontendState({
+      status: 'needs-install',
+      root: frontend.root,
+      packageManager: packageManagerFor(frontend.root),
+      message: '依赖未安装；点「安装依赖并启动」'
+    });
+    setIntegrationStep('frontend', 'warn', '依赖未安装');
+    integrationLog('前端依赖未安装。自动接入不会偷偷改 lockfile；点一下即可安装并启动。');
+    return;
+  }
+
+  const paths = runtimePaths();
+  if (!fs.existsSync(paths.probeLauncher)) {
+    setIntegrationStep('frontend', 'error', `找不到探针启动器：${paths.probeLauncher}`);
+    return;
+  }
+
+  const port = await findFreePort(5174);
+  if (!port) {
+    setIntegrationStep('frontend', 'error', '5174-5204 端口都被占用');
+    return;
+  }
+  const backendPort = await detectBackendPort(project.backend);
+  const env = {
+    ...process.env,
+    ELECTRON_RUN_AS_NODE: '1',
+    XUNJI_DAEMON: daemon.url,
+    XUNJI_PORT: String(port)
+  };
+  if (project.backend) {
+    env.XUNJI_PROXY_TARGET = `http://127.0.0.1:${backendPort}`;
+  }
+
+  let url = `http://127.0.0.1:${port}/`;
+  const child = spawn(process.execPath, [paths.probeLauncher, frontend.root], {    cwd: project.root,
+    env,
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  integrationFrontendChild = child;
+  setFrontendState({ status: 'starting', root: frontend.root, url, port, pid: child.pid, message: '正在启动 Vite…' });
+  setIntegrationStep('frontend', 'running', `启动中 ${url}`);
+  integrationLog(`启动前端探针：${frontend.root} → ${url}`);
+
+  let opened = false;
+  const openPage = () => {
+    if (opened || !integration || !integration.active) return;
+    if (integration.frontend && integration.frontend.status === 'error') return;
+    opened = true;
+    if (integration.frontend) integration.frontend.opened = true;
+    shell.openExternal(url).catch(() => {});
+  };
+
+  let buffer = '';
+  const pushLog = (chunk) => {
+    buffer += chunk.toString('utf8');
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() || '';
+    for (const raw of lines) {
+      const line = raw.replace(/\x1b\[[0-9;]*m/g, '').trim();
+      if (!line) continue;
+      if (/crashpad|disk_cache|gpu_disk_cache/i.test(line)) continue;
+      integrationLog(`[vite] ${line}`);
+      const match = line.match(/\[xunji\]\s+ready\s+url=(\S+)/);
+      if (match && match[1]) {
+        url = match[1];
+        setFrontendState({ status: 'running', url, message: '已启动' });
+        setIntegrationStep('frontend', 'ok', `已启动 ${url}`);
+        setTimeout(openPage, 200);
+      }
+    }
+  };
+  child.stdout.on('data', pushLog);
+  child.stderr.on('data', pushLog);
+  child.on('error', (err) => {
+    setFrontendState({ status: 'error', message: String(err) });
+    setIntegrationStep('frontend', 'error', String(err));
+    integrationLog(`前端启动失败：${String(err)}`);
+  });
+  child.on('close', (code) => {
+    if (integrationFrontendChild !== child) return;
+    integrationFrontendChild = null;
+    const failed = code !== 0 && integration && integration.active;
+    setFrontendState({
+      status: failed ? 'error' : 'stopped',
+      message: failed ? `Vite 退出（exit ${code}）` : '已停止'
+    });
+    setIntegrationStep('frontend', failed ? 'error' : 'skip', failed ? `Vite 退出（exit ${code}）` : '已停止');
+    integrationLog(`前端进程退出：${code}`);
+  });
+
+  setTimeout(openPage, 5000);
+}
+
+async function installFrontendDeps() {
+  if (!integration || !integration.active || !integration.project || !integration.project.frontend) {
+    throw new Error('当前没有可安装的前端项目');
+  }
+  if (integrationInstallChild) throw new Error('依赖安装已在进行中');
+  const frontend = integration.project.frontend;
+  const pm = packageManagerFor(frontend.root);
+  const { command, args } = installCommandFor(pm);
+  setIntegrationStep('frontend', 'running', `正在 ${pm} install…`);
+  integrationLog(`安装前端依赖：${frontend.root}（${pm}）`);
+
+  await new Promise((resolve, reject) => {
+    const child = spawn(command, args, {
+      cwd: frontend.root,
+      windowsHide: true,
+      shell: process.platform === 'win32',
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+    integrationInstallChild = child;
+    let output = '';
+    const push = (chunk) => {
+      output += chunk.toString('utf8');
+      const lines = output.split(/\r?\n/);
+      output = lines.pop() || '';
+      for (const line of lines) {
+        const clean = line.replace(/\x1b\[[0-9;]*m/g, '').trim();
+        if (clean) integrationLog(`[install] ${clean}`);
+      }
+    };
+    child.stdout.on('data', push);
+    child.stderr.on('data', push);
+    child.on('error', (err) => {
+      integrationInstallChild = null;
+      reject(new Error(err.code === 'ENOENT' ? `未找到 ${pm}` : String(err)));
+    });
+    child.on('close', (code) => {
+      integrationInstallChild = null;
+      if (code === 0) resolve();
+      else reject(new Error(`${pm} install 失败（exit ${code}）`));
+    });
+  }).catch((err) => {
+    setIntegrationStep('frontend', 'error', String(err.message || err));
+    integrationLog(`依赖安装失败：${String(err.message || err)}`);
+    throw err;
+  });
+
+  integrationLog('前端依赖安装完成，继续启动 Vite');
+  await startFrontendProbe(integration.project, { url: integration.daemonUrl });
+}
+
+function probeIdOf(probe) {
+  if (!probe) return '';
+  return probe.id || probe.probeId || (probe.probe && probe.probe.id) || '';
+}
+
+async function waitForProbe(pid, timeoutMs = 8000) {
+  const target = `jvm-${pid}`;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const daemon = await daemonStatus();
+    const probes = daemon && daemon.status && Array.isArray(daemon.status.probes) ? daemon.status.probes : [];
+    if (probes.some((probe) => probeIdOf(probe) === target)) return target;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  return '';
+}
+
+async function attachBackend(candidate) {
+  const project = integration && integration.project;
+  const scope = (project && project.backend && project.backend.scope) || '';
+  const jar = agentJarForAttach();
+  const args = `scope=${scope},daemon=${integration.daemonUrl},sqlParams=on`;
+  setBackendState({
+    status: 'attaching',
+    pid: candidate.pid,
+    scope,
+    command: candidate.command,
+    message: '正在附加 Agent…'
+  });
+  setIntegrationStep('backend', 'running', `正在附加 PID ${candidate.pid}`);
+  integrationLog(`检测到后端 JVM ${candidate.pid}，正在附加 Agent（scope=${scope || '空'}）`);
+
+  await runJavaAttacher(jar, 'attach', [candidate.pid, jar, args], 30000);
+  setBackendState({
+    status: 'attached',
+    pid: candidate.pid,
+    scope,
+    message: `Agent 已附加到 PID ${candidate.pid}`
+  });
+  setIntegrationStep('backend', 'ok', `Agent 已附加 PID ${candidate.pid}`);
+  integrationLog(`Agent 已附加到 PID ${candidate.pid}；等待 jvm-${candidate.pid} 心跳`);
+
+  const probe = await waitForProbe(candidate.pid, 8000);
+  if (probe) {
+    setBackendState({ status: 'attached', probe, message: `已连接 ${probe}` });
+    setIntegrationStep('backend', 'ok', `已连接 ${probe}`);
+    integrationLog(`后端探针已上线：${probe}`);
+  } else {
+    setBackendState({
+      status: 'warn',
+      probe: '',
+      message: `Agent 已加载到 PID ${candidate.pid}，但当前守护进程还没收到心跳`
+    });
+    setIntegrationStep('backend', 'warn', `Agent 已加载，等待 jvm-${candidate.pid}`);
+    integrationLog(`Agent 已加载，但暂未看到 jvm-${candidate.pid} 心跳；请触发一次请求`);
+  }
+}
+
+async function scanBackend(force = false) {
+  if (!integration || !integration.active || !integration.project || !integration.project.backend) return;
+  if (integrationScanning) return;
+  if (!force && integration.backend && integration.backend.status === 'attached') return;
+  integrationScanning = true;
+  try {
+    const raw = await runAttacher('scan', [integration.root], 30000);
+    const line = raw.split(/\r?\n/).reverse().find((item) => item.trim().startsWith('['));
+    let candidates = [];
+    try { candidates = JSON.parse(line || '[]'); } catch { candidates = []; }
+    if (!Array.isArray(candidates)) candidates = [];
+    integration.backend.candidates = candidates.map((item) => ({
+      pid: item.pid,
+      command: item.command,
+      agent: Boolean(item.agent)
+    }));
+
+    if (!candidates.length) {
+      setBackendState({ status: 'waiting', message: '等待后端 JVM…' });
+      setIntegrationStep('backend', 'waiting', '等待后端 JVM');
+      return;
+    }
+    const attached = candidates.find((item) => item.agent);
+    if (attached) {
+      const probe = await waitForProbe(attached.pid, 2000);
+      if (probe) {
+        setBackendState({ status: 'attached', pid: attached.pid, probe, message: `已连接 ${probe}` });
+        setIntegrationStep('backend', 'ok', `已连接 ${probe}`);
+      } else {
+        setBackendState({
+          status: 'warn',
+          pid: attached.pid,
+          probe: '',
+          message: `Agent 已加载到 PID ${attached.pid}，但没有连到当前守护进程；请重启后端`
+        });
+        setIntegrationStep('backend', 'warn', 'Agent 已加载，未连接当前守护进程');
+      }
+      return;
+    }
+    await attachBackend(candidates[0]);
+  } catch (err) {
+    const message = String(err && err.message ? err.message : err);
+    if (!integration.backend || integration.backend.lastError !== message) {
+      integrationLog(`后端自动附加失败：${message}`);
+    }
+    setBackendState({ status: 'warn', lastError: message, message: `等待重试：${message}` });
+    setIntegrationStep('backend', 'warn', '等待重试');
+  } finally {
+    integrationScanning = false;
+  }
+}
+
+function scheduleBackendScan() {
+  if (integrationTimer) clearInterval(integrationTimer);
+  scanBackend(true).catch(() => {});
+  integrationTimer = setInterval(() => {
+    if (!integration || !integration.active) return;
+    scanBackend().catch(() => {});
+  }, 5000);
+}
+
+async function stopIntegration() {
+  if (integrationTimer) {
+    clearInterval(integrationTimer);
+    integrationTimer = null;
+  }
+  if (integrationInstallChild) {
+    await killProcessTree(integrationInstallChild);
+    integrationInstallChild = null;
+  }
+  if (integrationFrontendChild) {
+    const child = integrationFrontendChild;
+    integrationFrontendChild = null;
+    await killProcessTree(child);
+  }
+  if (integration) {
+    integration.active = false;
+    integration.status = 'stopped';
+    if (integration.frontend) integration.frontend.status = 'stopped';
+    setIntegrationStep('frontend', 'skip', '已停止');
+    setIntegrationStep('backend', 'skip', '已停止监听');
+    integrationLog('自动接入已停止');
+    emitIntegration();
+  }
+  return integrationSnapshot();
+}
+
+async function autoIntegrate(rootInput) {
+  if (integrationStarting) return integrationSnapshot();
+  integrationStarting = true;
+  const root = path.resolve(String(rootInput || ''));
+  let project;
+  try {
+    project = await detectProject(root);
+    await stopIntegration();
+  } catch (err) {
+    integrationStarting = false;
+    throw err;
+  }
+
+  integration = {
+    active: true,
+    status: 'starting',
+    root,
+    project,
+    projectName: project.name,
+    startedAt: new Date().toISOString(),
+    daemonUrl: '',
+    steps: {
+      daemon: { status: 'running', text: '正在启动守护进程' },
+      frontend: { status: 'pending', text: '等待检测前端' },
+      backend: { status: 'pending', text: '等待检测后端' }
+    },
+    frontend: null,
+    backend: { status: 'idle', candidates: [] },
+    logs: []
+  };
+  emitIntegration();
+  integrationLog(`开始自动接入：${project.name}`);
+  integrationLog(`项目根目录：${root}`);
+
+  try {
+    const cfg = loadConfig();
+    const daemon = await startDaemon(cfg.daemonPort, root);
+    integration.daemonUrl = daemon.url;
+    setIntegrationStep('daemon', 'ok', `守护进程在线 ${daemon.url}`);
+    integrationLog(`守护进程在线：${daemon.url}`);
+
+    await startFrontendProbe(project, daemon);
+
+    if (project.backend) {
+      setIntegrationStep('backend', 'waiting', '等待后端 JVM');
+      setBackendState({ status: 'waiting', candidates: [], message: '等待后端 JVM…' });
+      scheduleBackendScan();
+    } else {
+      setIntegrationStep('backend', 'skip', '未识别 Java 后端');
+    }
+
+    integration.status = 'running';
+    emitIntegration();
+  } catch (err) {
+    const message = String(err && err.message ? err.message : err);
+    integration.status = 'error';
+    setIntegrationStep('daemon', 'error', message);
+    integrationLog(`自动接入失败：${message}`);
+  }
+  integrationStarting = false;
+  return integrationSnapshot();
+}
+
 function aiEndpoint(baseUrl) {
   let base = String(baseUrl || '').trim().replace(/\/+$/, '');
   if (!base) throw new Error('请先填写模型 Base URL');
@@ -975,6 +1569,7 @@ function registerIpc() {
     const cfg = loadConfig();
     if (!patch || typeof patch !== 'object') return publicConfig();
     if (typeof patch.theme === 'string') cfg.theme = patch.theme === 'light' ? 'light' : 'dark';
+    if (typeof patch.autoIntegrate === 'boolean') cfg.autoIntegrate = patch.autoIntegrate;
     if (patch.daemonPort != null) {
       const port = Number(patch.daemonPort);
       if (Number.isInteger(port) && port > 0 && port < 65536) cfg.daemonPort = port;
@@ -1100,6 +1695,16 @@ function registerIpc() {
   ipcMain.handle('daemon:start', async (_event, payload) => startDaemon(payload && payload.port, payload && payload.workspace));
   ipcMain.handle('daemon:stop', async () => stopDaemon());
   ipcMain.handle('daemon:logs', () => managedDaemon ? managedDaemon.logs.slice(-200) : []);
+
+  ipcMain.handle('integration:start', async (_event, payload) => {
+    const root = payload && payload.root;
+    if (!root) throw new Error('请先打开一个项目');
+    return autoIntegrate(root);
+  });
+  ipcMain.handle('integration:stop', () => stopIntegration());
+  ipcMain.handle('integration:status', () => integrationSnapshot());
+  ipcMain.handle('integration:scan-backend', () => scanBackend(true));
+  ipcMain.handle('integration:install-frontend', () => installFrontendDeps());
   ipcMain.handle('daemon:workspace', async (_event, payload) => {
     const cfg = loadConfig();
     return setDaemonWorkspace(normalizeDaemonUrl(payload && payload.url || cfg.daemonUrl), payload && payload.roots);
@@ -1200,6 +1805,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', () => {
+  stopIntegration().catch(() => {});
   if (managedDaemon && managedDaemon.child && managedDaemon.child.pid) {
     try {
       spawn('taskkill', ['/PID', String(managedDaemon.child.pid), '/T', '/F'], { windowsHide: true });

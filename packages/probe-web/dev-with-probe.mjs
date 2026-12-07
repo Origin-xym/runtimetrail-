@@ -100,7 +100,8 @@ const { createServer, loadConfigFromFile, mergeConfig } = await import(
 
 const loaded = await loadConfigFromFile(
   { command: 'serve', mode: 'development' },
-  path.join(PROJECT, 'vite.config.js')
+  undefined,
+  PROJECT
 )
 const base = (loaded && loaded.config) || {}
 
@@ -139,8 +140,11 @@ const server = await createServer(
 )
 
 await server.listen()
+const address = server.httpServer && server.httpServer.address()
+const actualPort = address && typeof address === 'object' ? address.port : PORT
 console.log('')
 console.log('[xunji] 探针已注入（来自 ' + DAEMON + '/v1/probe.js）')
 console.log('[xunji] 目标项目：' + PROJECT)
+console.log('[xunji] ready url=http://' + HOST + ':' + (actualPort || '') + '/')
 server.printUrls()
 console.log('')

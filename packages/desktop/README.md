@@ -16,7 +16,8 @@
 - **AI 导读**：OpenAI 兼容接口，或本机已登录的 CodeBuddy / 豆包 CLI Agent；流式回答；回答中的 `相对路径:行号` 可点击跳转；未配置时可复制带项目上下文的提示词。
 - **智能体**：添加、测试、切换、删除本机 CLI Agent；卡片显示实际模型、输入/输出 token、credits 或单次费用；CodeBuddy 使用只读计划模式并禁用工具，豆包使用 `ask_always` 权限策略。
 - **运行轨迹**：启动/停止客户端托管的守护进程、切换工作区、查看轨迹树、节点参数/SQL/源码位置、导出 JSONL。
-- **接入向导**：守护进程、Vite 浏览器探针启动器、Java Agent 的可复制命令；自动识别 `frontend` 等前端子目录与 Maven/Gradle 后端 JAR、包前缀，不改项目启动脚本。
+- **打开即接入**：打开项目后自动启动守护进程、带浏览器探针的 Vite；持续扫描项目根目录下的 Java JVM，发现后端后自动附加 Agent。后端晚启动也会等待，接入页实时显示三步状态与日志；手动命令收进「高级」排障区。
+- **接入向导**：自动接入面板显示守护进程、前端探针、Java Agent 三步状态；保留守护进程、Vite 启动器、Java Agent 的可复制命令，自动识别 `frontend` 等前端子目录与 Maven/Gradle 后端 JAR、包前缀，不改项目启动脚本。
 - **设置**：主题、守护进程端口/地址、模型配置、API Key 加密存储、连接测试。
 
 ## 开发与运行
@@ -43,7 +44,7 @@ npm run client:dev
 npm run pack:win
 ```
 
-产物：`packages\desktop\release\RuntimeTrail-Setup-0.2.1.exe`。
+产物：`packages\desktop\release\RuntimeTrail-Setup-0.3.0.exe`。
 
 推送 `v*` 标签后，GitHub Actions 会重新构建安装包并上传到 Releases；本地 `release\` 目录不进入 Git。
 
@@ -84,12 +85,13 @@ build/icon.png         应用图标源文件
 - 只发布 Windows；编辑器跳转优先 VS Code（也保留 `idea:` 链接能力）。
 - Java/Spring 有静态索引与 Agent 深度接入；Vue/React/TS 以文件树与 AI 导读为主。
 - Python/Go/Rust 已做入口识别，深度语言适配留到后续版本。
-- 不自动改写项目启动脚本；浏览器探针和 Java Agent 只提供可复制命令。
+- 不自动改写项目启动脚本；前端用独立启动器注入探针，Java 后端优先自动附加已运行的 JVM，不替用户启动后端。
+- 前端依赖未安装时不偷偷改 lockfile，接入页给一次「安装依赖并启动」按钮。
 - 守护进程轨迹只存内存，重启即丢；需要留档时用「导出 JSONL」。
 
 ## 相关文档
 
 - 需求基线：`../../docs/客户端需求.md`
-- 版本档案与迭代交接：`../../docs/版本档案-0.2.1.md`
+- 版本档案与迭代交接：`../../docs/版本档案-0.3.0.md`
 - 守护进程/协议说明：`../../README.md`
 - 接入指南：`../../docs/接入指南.md`

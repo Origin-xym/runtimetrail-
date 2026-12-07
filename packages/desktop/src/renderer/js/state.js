@@ -13,6 +13,7 @@ export const state = {
   expandedDirs: new Set(),
   fileFilter: '',
   daemon: null,
+  integration: null,
   traces: [],
   tracesTotal: 0,
   tracesHidden: 0,

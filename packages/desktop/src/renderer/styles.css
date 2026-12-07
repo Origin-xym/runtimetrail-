@@ -498,6 +498,19 @@ html[data-theme="light"] .code-snippet { color: #26394b; }
 
 /* setup */
 .setup-page, .settings-page { height: 100%; overflow: auto; padding: 22px; }
+.setup-auto { margin-bottom: 16px; }
+.auto-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 12px 0; }
+.auto-step { border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); padding: 10px 11px; min-width: 0; }
+.auto-step.ok { border-color: rgba(60,227,193,.35); }
+.auto-step.warn { border-color: rgba(255,189,102,.35); }
+.auto-step.err { border-color: rgba(255,116,116,.35); }
+.auto-step.running { border-color: rgba(108,168,255,.35); }
+.auto-step-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 10.5px; }
+.auto-step p { margin: 7px 0 0; color: var(--faint); font-size: 10.5px; line-height: 1.55; word-break: break-word; }
+.auto-log { margin-top: 10px; max-height: 170px; }
+.setup-manual { margin-top: 6px; border-top: 1px solid var(--border); padding-top: 12px; }
+.setup-manual > summary { cursor: pointer; color: var(--muted); font-size: 11px; margin-bottom: 12px; user-select: none; }
+.setup-manual > summary:hover { color: var(--text); }
 .setup-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
 .setup-card { min-width: 0; }
 .setup-card .panel-body { padding: 15px; }

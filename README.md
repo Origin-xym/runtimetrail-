@@ -14,6 +14,16 @@
 
 Windows 安装包和独立 Java Agent 发布在 [GitHub Releases](../../releases)。安装包不提交进 Git；推送 `v*` 标签后由 GitHub Actions 自动构建并附加到 Release。
 
+## 桌面端：打开项目即接入
+
+安装并打开循迹后，选择一个项目根目录即可，不再需要逐条复制命令：
+
+1. 自动启动本机守护进程，并把项目设为源码工作区；
+2. 自动识别 Vite 前端，用带浏览器探针的启动器起 dev server；
+3. 持续扫描项目根目录下的 Java 进程，发现后端 JVM 后自动附加 Agent；后端晚启动也会等它。
+
+依赖未安装时会提示一次「安装依赖并启动」，不会偷偷改项目的 lockfile。原有手动命令收进「接入向导 → 高级」，只用于排障。
+
 ## 五层结构
 
 ```
@@ -24,7 +34,7 @@ Windows 安装包和独立 Java Agent 发布在 [GitHub Releases](../../releases
 - **探针**：浏览器 JS 探针 + Java Agent，分别采集用户操作、HTTP、服务端入口、方法调用、SQL；MyBatis `<foreach>` 会展开成实际参数值。
 - **守护进程**：按 `traceId` 切会话，按 `parentSpanId` 重建调用树，按 `(symbol, parentSymbol)` 折叠循环，静态索引补文件行号；面板支持 `/#trace=<id>` 深链。
 - **VS Code 插件**：侧边栏时间轴，点击任意一步跳到源码；可复制讲解提示词或调用 VS Code 语言模型。
-- **桌面客户端**：打开本地项目或 Git 克隆，文件树 + 只读源码 + AI 导读；一键启动守护进程、看轨迹、复制接入命令。
+- **桌面客户端**：打开本地项目或 Git 克隆，文件树 + 只读源码 + AI 导读；打开项目后自动启动守护进程、带探针的 Vite，并检测、附加运行中的 Java 后端 JVM。
 - **大模型讲解**：功能概述 → 步骤 → 关键函数；输入只包含真实执行到的路径和源码位置。
 
 协议以 [`docs/protocol-v1.md`](docs/protocol-v1.md) 为准。
@@ -38,7 +48,7 @@ Windows 安装包和独立 Java Agent 发布在 [GitHub Releases](../../releases
 | `@xunji/probe-web` 浏览器探针 v3 | 完成，已通过内置演示页 E2E |
 | `xunji-agent` Java Agent | 完成，已在真实 Spring Boot + MyBatis 项目跑通 |
 | `xunji-vscode` VS Code 插件 | 完成；时间轴 / 跳源码 / 复制提示词 / 可选 `vscode.lm`；Extension Host 冒烟与 1.149.0 真机回归均通过 |
-| `@xunji/desktop` 桌面客户端 | 完成；项目阅读 / AI 导读 / 轨迹台 / 本机 Agent（CodeBuddy / 豆包 CLI）/ 接入向导 / NSIS 安装包，内置守护进程与 Agent |
+| `@xunji/desktop` 桌面客户端 | 完成；项目阅读 / AI 导读 / 轨迹台 / 本机 Agent（CodeBuddy / 豆包 CLI）/ 打开即自动接入 / NSIS 安装包，内置守护进程与 Agent |
 | 大模型讲解 | 插件内可选接入 + 提示词降级；桌面端支持任意 OpenAI 兼容接口，尚未做专门的讲解质量评测 |
 
 ## 快速开始

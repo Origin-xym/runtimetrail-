@@ -1,14 +1,107 @@
 import { bridge, hasBridge } from '../bridge.js';
 import { state, setState, projectRoot, daemonUrl } from '../state.js';
 import { navigate } from '../router.js';
-import { refreshDaemon, startDaemon, stopDaemon, syncWorkspace } from '../actions.js';
+import { refreshDaemon, startDaemon, stopDaemon, syncWorkspace, startIntegration } from '../actions.js';
 import { setTopbar } from '../shell.js';
 import { esc, copyText, toast } from '../utils.js';
 
 let logCleanup = null;
+let autoCleanup = null;
+let autoFrontendUrl = '';
 
 function codeBlock(id, text) {
   return `<div class="code-block"><button class="copy-btn" data-copy="${id}">复制</button><span id="${id}">${esc(text)}</span></div>`;
+}
+
+function autoPanelHtml() {
+  return `<section class="panel setup-auto">
+    <div class="panel-head"><h2>自动接入</h2><span class="badge" id="autoStatusBadge">未开始</span></div>
+    <div class="panel-body">
+      <p class="faint small" style="line-height:1.7;margin:0 0 10px">打开项目后自动启动守护进程和带探针的 Vite，并持续等待后端 JVM；检测到后自动附加 Java Agent。整个过程不需要逐条复制命令。</p>
+      <div class="auto-steps" id="autoSteps"></div>
+      <div class="row" style="flex-wrap:wrap">
+        <button class="btn primary small" id="autoStart">开始自动接入</button>
+        <button class="btn small danger" id="autoStop">停止自动接入</button>
+        <button class="btn small" id="autoInstall" style="display:none">安装依赖并启动</button>
+        <button class="btn small ghost" id="autoOpen" style="display:none">打开前端页面</button>
+        <button class="btn small ghost" id="autoScan">重新扫描后端</button>
+      </div>
+      <div class="setup-note" id="autoHint">自动接入会在打开项目时启动；也可以在这里手动重新开始。</div>
+      <div class="log-box auto-log" id="autoLog">（暂无自动接入日志）</div>
+    </div>
+  </section>`;
+}
+
+function autoStepClass(status) {
+  if (status === 'ok') return 'ok';
+  if (status === 'error') return 'err';
+  if (status === 'warn' || status === 'waiting') return 'warn';
+  if (status === 'running' || status === 'starting') return 'running';
+  return '';
+}
+
+function renderAutoState(snapshot) {
+  const it = snapshot || {};
+  const badge = document.getElementById('autoStatusBadge');
+  const stepsEl = document.getElementById('autoSteps');
+  const logEl = document.getElementById('autoLog');
+  const hintEl = document.getElementById('autoHint');
+  const startBtn = document.getElementById('autoStart');
+  const stopBtn = document.getElementById('autoStop');
+  const installBtn = document.getElementById('autoInstall');
+  const openBtn = document.getElementById('autoOpen');
+  if (!badge || !stepsEl) return;
+
+  const labels = {
+    idle: '未开始', starting: '启动中', running: '运行中',
+    stopped: '已停止', error: '失败'
+  };
+  const badgeClass = it.status === 'error' ? 'err' : (it.active ? 'accent' : (it.status === 'stopped' ? 'warn' : ''));
+  badge.className = `badge ${badgeClass}`.trim();
+  badge.textContent = labels[it.status] || it.status || '未开始';
+
+  const defs = [
+    ['daemon', '守护进程'],
+    ['frontend', '浏览器探针'],
+    ['backend', 'Java Agent']
+  ];
+  stepsEl.innerHTML = defs.map(([key, label]) => {
+    const step = (it.steps && it.steps[key]) || { status: 'pending', text: '等待' };
+    const cls = autoStepClass(step.status);
+    return `<div class="auto-step ${cls}">
+      <div class="auto-step-head"><span>${esc(label)}</span><span class="dot ${step.status === 'ok' ? 'dot-ok' : step.status === 'error' ? 'dot-err' : 'dot-idle'}"></span></div>
+      <p>${esc(step.text || '等待')}</p>
+    </div>`;
+  }).join('');
+
+  autoFrontendUrl = (it.frontend && it.frontend.url) || '';
+  if (logEl) {
+    logEl.textContent = it.logs && it.logs.length ? it.logs.join('\n') : '（暂无自动接入日志）';
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+  if (startBtn) startBtn.disabled = Boolean(it.active);
+  if (stopBtn) stopBtn.disabled = !it.active;
+  if (installBtn) {
+    installBtn.style.display = it.frontend && it.frontend.status === 'needs-install' ? '' : 'none';
+    installBtn.disabled = Boolean(it.active && it.frontend && it.frontend.status === 'starting');
+  }
+  if (openBtn) openBtn.style.display = autoFrontendUrl ? '' : 'none';
+
+  if (hintEl) {
+    const frontend = it.frontend || {};
+    const backend = it.backend || {};
+    if (frontend.status === 'needs-install') {
+      hintEl.textContent = `前端目录：${frontend.root || '未识别'}。依赖未安装，点「安装依赖并启动」即可，不会修改 lockfile。`;
+    } else if (backend.status === 'attached') {
+      hintEl.textContent = `后端 Agent 已附加${backend.pid ? `（PID ${backend.pid}）` : ''}。触发一次页面操作或请求，就能看到 jvm-* 轨迹。`;
+    } else if (it.active && backend.status === 'waiting') {
+      hintEl.textContent = '后端还没有启动。按你平时的方式启动后端即可，循迹每 5 秒扫描一次，检测到后自动附加 Agent。';
+    } else if (frontend.status === 'running') {
+      hintEl.textContent = `前端探针已启动：${autoFrontendUrl}。页面里的请求会自动带上 trace id。`;
+    } else {
+      hintEl.textContent = '自动接入会在打开项目时启动；也可以在这里手动重新开始。';
+    }
+  }
 }
 
 function frontendPath() {
@@ -79,6 +172,9 @@ async function loadStatus() {
   if (stopBtn) stopBtn.disabled = !(daemon && daemon.managed);
   const workspaceEl = document.getElementById('setupWorkspace');
   if (workspaceEl) workspaceEl.textContent = projectRoot() || '尚未打开项目';
+  if (hasBridge()) {
+    try { renderAutoState(await bridge().integrationStatus()); } catch { /* ignore */ }
+  }
   return daemon;
 }
 
@@ -96,7 +192,8 @@ async function refreshLogs() {
 
 export async function renderSetupPage(container) {
   if (logCleanup) { logCleanup(); logCleanup = null; }
-  setTopbar('接入向导', '先把轨迹跑起来，再决定要不要改项目脚本', '<button class="btn small" id="setupCheck">重新检查</button>');
+  if (autoCleanup) { autoCleanup(); autoCleanup = null; }
+  setTopbar('接入向导', '打开项目后自动启动守护进程、前端探针，并等待后端 JVM', '<button class="btn small" id="setupCheck">重新检查</button>');
   let paths = state.paths;
   if (!paths && hasBridge()) {
     try {
@@ -108,6 +205,10 @@ export async function renderSetupPage(container) {
   }
   paths = paths || {};
   const daemon = await refreshDaemon();
+  let initialIntegration = null;
+  if (hasBridge()) {
+    try { initialIntegration = await bridge().integrationStatus(); } catch { /* ignore */ }
+  }
   const frontend = state.project && state.project.frontend;
   const frontendLabel = frontend
     ? (frontend.rel === '.' ? '项目根目录' : frontend.rel)
@@ -121,7 +222,10 @@ export async function renderSetupPage(container) {
     : '没有自动识别到 Maven / Gradle 后端；请把 scope 和 -jar 后面的路径换成实际值。';
 
   container.innerHTML = `<div class="setup-page">
-    <div class="setup-grid">
+    ${autoPanelHtml()}
+    <details class="setup-manual">
+      <summary>高级：手动命令（排障用）</summary>
+      <div class="setup-grid">
       <section class="panel setup-card">
         <div class="panel-head"><h2>① 启动守护进程</h2><span class="badge" id="setupDaemonStatus">检查中…</span></div>
         <div class="panel-body">
@@ -176,10 +280,49 @@ export async function renderSetupPage(container) {
           <div class="log-box" id="daemonLog" style="margin-top:10px">（暂无日志）</div>
         </div>
       </section>
-    </div>
+      </div>
+    </details>
   </div>`;
 
   document.getElementById('setupCheck').addEventListener('click', loadStatus);
+  document.getElementById('autoStart').addEventListener('click', async () => {
+    if (!projectRoot()) return toast('请先在「项目阅读」打开项目', 'warn');
+    const result = await startIntegration();
+    if (result) await loadStatus();
+  });
+  document.getElementById('autoStop').addEventListener('click', async () => {
+    if (!hasBridge()) return;
+    try {
+      await bridge().integrationStop();
+      await loadStatus();
+      toast('自动接入已停止', 'ok');
+    } catch (err) {
+      toast(`停止失败：${err.message || err}`, 'err');
+    }
+  });
+  document.getElementById('autoInstall').addEventListener('click', async () => {
+    if (!hasBridge()) return;
+    try {
+      await bridge().integrationInstallFrontend();
+      await loadStatus();
+    } catch (err) {
+      toast(`安装失败：${err.message || err}`, 'err', 6000);
+    }
+  });
+  document.getElementById('autoOpen').addEventListener('click', () => {
+    if (autoFrontendUrl) bridge().openExternal(autoFrontendUrl);
+  });
+  document.getElementById('autoScan').addEventListener('click', async () => {
+    if (!hasBridge()) return;
+    if (!state.project || !state.project.backend) return toast('当前项目没有识别到 Java 后端', 'warn');
+    try {
+      await bridge().integrationScanBackend();
+      await loadStatus();
+      toast('已重新扫描后端', 'ok');
+    } catch (err) {
+      toast(`扫描失败：${err.message || err}`, 'err');
+    }
+  });
   document.getElementById('setupStart').addEventListener('click', async () => {
     const result = await startDaemon();
     if (result) await loadStatus();
@@ -216,11 +359,17 @@ export async function renderSetupPage(container) {
         logEl.scrollTop = logEl.scrollHeight;
       }
     });
+    autoCleanup = bridge().onIntegrationEvent((snapshot) => {
+      setState({ integration: snapshot });
+      renderAutoState(snapshot);
+    });
   }
+  renderAutoState(initialIntegration);
   await loadStatus();
   await refreshLogs();
 
   return () => {
     if (logCleanup) { logCleanup(); logCleanup = null; }
+    if (autoCleanup) { autoCleanup(); autoCleanup = null; }
   };
 }

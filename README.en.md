@@ -29,7 +29,7 @@ Local daemon (127.0.0.1:9527)
 - **Browser probe**: captures clicks, inputs, submits, component chains, fetch/XHR, and SPA navigation; injects `X-Xunji-Trace-Id`.
 - **Java Agent**: ByteBuddy instrumentation for Spring `DispatcherServlet`, method enter/exit, MyBatis SQL, and thread-pool context propagation.
 - **Daemon**: in-memory trace store, call-tree reconstruction, loop folding, static symbol index, debug dashboard, and demo page.
-- **Desktop client**: project reading, syntax highlighting, selection-aware AI explanations, trace viewer, setup wizard, local agent management.
+- **Desktop client**: project reading, syntax highlighting, selection-aware AI explanations, trace viewer, auto-integration on project open, local agent management. Opening a project starts the daemon, a probe-enabled Vite server, and attaches to a running Java backend JVM automatically.
 - **VS Code extension**: trace tree, jump to source, copy an explanation prompt, optional `vscode.lm`.
 
 ## Repository layout
@@ -101,7 +101,7 @@ A plain `java -jar` does not load the agent. The browser probe must also be inje
 | `@xunji/probe-web` | Browser probe v3; demo E2E passing |
 | `xunji-agent` | Spring Boot + MyBatis real-project trace verified |
 | `xunji-vscode` | Trace tree, source jump, prompt copy, optional `vscode.lm` |
-| `@xunji/desktop` | Project reading, AI guide, traces, setup wizard, NSIS installer |
+| `@xunji/desktop` | Project reading, AI guide, traces, auto-integration on project open, NSIS installer |
 
 ## Privacy and security
 

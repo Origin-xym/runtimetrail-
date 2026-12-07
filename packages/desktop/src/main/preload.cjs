@@ -35,6 +35,13 @@ contextBridge.exposeInMainWorld('xunji', {
   setWorkspace: (payload) => ipcRenderer.invoke('daemon:workspace', payload),
   exportTrace: (payload) => ipcRenderer.invoke('daemon:export', payload),
 
+  integrationStart: (payload) => ipcRenderer.invoke('integration:start', payload),
+  integrationStop: () => ipcRenderer.invoke('integration:stop'),
+  integrationStatus: () => ipcRenderer.invoke('integration:status'),
+  integrationScanBackend: () => ipcRenderer.invoke('integration:scan-backend'),
+  integrationInstallFrontend: () => ipcRenderer.invoke('integration:install-frontend'),
+  onIntegrationEvent: (callback) => on('integration:event', callback),
+
   aiChat: (payload) => ipcRenderer.invoke('ai:chat', payload),
   aiAbort: (requestId) => ipcRenderer.send('ai:abort', requestId),
   aiTest: (payload) => ipcRenderer.invoke('ai:test', payload),

@@ -48,6 +48,7 @@ export async function renderSettingsPage(container) {
             </div>
           </div>
           <div class="faint small">首版只支持本机守护进程，不连接远程地址。修改端口后，已经启动的进程需要重启才能生效。</div>
+          <label class="check" style="margin-top:12px"><input type="checkbox" id="setAutoIntegrate" ${config.autoIntegrate !== false ? 'checked' : ''} /> 打开项目后自动接入：启动守护进程、带探针的 Vite，并等待后端 JVM</label>
         </div>
       </section>
 
@@ -128,6 +129,7 @@ export async function renderSettingsPage(container) {
         theme: theme.value,
         daemonPort: port,
         daemonUrl: document.getElementById('setDaemonUrl').value.trim(),
+        autoIntegrate: document.getElementById('setAutoIntegrate').checked,
         model: { baseUrl, model: modelName, apiKey, clearApiKey }
       });
       applyTheme(cfg.theme);

@@ -9,6 +9,7 @@ import net.bytebuddy.utility.JavaModule;
 
 import java.lang.instrument.Instrumentation;
 import java.util.concurrent.Callable;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static net.bytebuddy.matcher.ElementMatchers.*;
 
@@ -23,7 +24,13 @@ import static net.bytebuddy.matcher.ElementMatchers.*;
  */
 public class XunjiAgent {
 
+    private static final AtomicBoolean INSTALLED = new AtomicBoolean(false);
+
     public static void premain(String agentArgs, Instrumentation inst) {
+        if (!INSTALLED.compareAndSet(false, true)) {
+            Log.info("agent already installed; skip duplicate attach");
+            return;
+        }
         Config cfg = Config.parse(agentArgs);
         Reporter.init(cfg);
         Log.info("agent loaded version=" + cfg.agentVersion
@@ -42,6 +49,7 @@ public class XunjiAgent {
 
         try {
             install(cfg, inst);
+            System.setProperty("xunji.agent", "true");
         } catch (Throwable t) {
             Log.error("install failed", t);
         }
