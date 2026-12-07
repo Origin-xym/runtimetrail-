@@ -1,0 +1,43 @@
+{
+  "name": "xunji",
+  "version": "0.1.0",
+  "private": true,
+  "description": "RuntimeTrail (循迹): follow real runtime traces to understand code",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Origin-xym/runtimetrail-.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Origin-xym/runtimetrail-/issues"
+  },
+  "homepage": "https://github.com/Origin-xym/runtimetrail-#readme",
+  "type": "module",
+  "workspaces": [
+    "packages/protocol",
+    "packages/daemon",
+    "packages/vscode-xunji",
+    "packages/desktop"
+  ],
+  "scripts": {
+    "build": "npm run build -w @xunji/protocol && npm run build -w @xunji/daemon",
+    "build:ext": "npm run build -w xunji-vscode",
+    "start": "node packages/daemon/dist/cli.js",
+    "demo": "node packages/daemon/dist/cli.js --port 9527",
+    "test": "npm run build && node --test packages/protocol/dist/test/*.test.js packages/daemon/dist/test/*.test.js",
+    "agent:build": "mvn -q -f packages/agent-java/pom.xml clean package -Dmaven.test.skip=true",
+    "pack:win": "npm run build && npm run agent:build && npm run pack -w @xunji/desktop",
+    "e2e": "node scripts/e2e-demo.mjs",
+    "e2e:demo": "node scripts/e2e-demo.mjs",
+    "e2e:game": "node scripts/e2e-game.mjs",
+    "client": "npm start -w @xunji/desktop",
+    "client:dev": "npm run dev -w @xunji/desktop"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.7.2"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

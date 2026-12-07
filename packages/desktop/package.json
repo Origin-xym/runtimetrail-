@@ -1,0 +1,70 @@
+{
+  "name": "@xunji/desktop",
+  "version": "0.2.1",
+  "private": true,
+  "description": "循迹桌面客户端：AI 代码导读 + 运行轨迹",
+  "author": "Xunji",
+  "main": "src/main/main.cjs",
+  "type": "commonjs",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --devtools",
+    "pack": "electron-builder --win nsis"
+  },
+  "devDependencies": {
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.xunji.desktop",
+    "productName": "循迹",
+    "artifactName": "RuntimeTrail-Setup-${version}.${ext}",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../daemon/dist",
+        "to": "daemon"
+      },
+      {
+        "from": "../daemon/package.json",
+        "to": "daemon/package.json"
+      },
+      {
+        "from": "../daemon/demo/sources",
+        "to": "demo/sources"
+      },
+      {
+        "from": "../protocol/dist",
+        "to": "daemon/node_modules/@xunji/protocol/dist"
+      },
+      {
+        "from": "../protocol/package.json",
+        "to": "daemon/node_modules/@xunji/protocol/package.json"
+      },
+      {
+        "from": "../probe-web",
+        "to": "probe-web"
+      },
+      {
+        "from": "../agent-java/target/xunji-agent.jar",
+        "to": "agent-java/xunji-agent.jar"
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  }
+}

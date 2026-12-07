@@ -1,0 +1,24 @@
+node_modules/
+dist/
+out/
+logs/
+.tmp/
+*.log
+.vscode-test/
+packages/agent-java/target/
+packages/agent-java/logs/
+.idea/
+.DS_Store
+
+# 本机配置、凭据与构建产物
+.env
+.env.*
+!.env.example
+*.local
+*.pem
+*.key
+*.p12
+*.pfx
+config.local.*
+packages/desktop/release/
+packages/desktop/dist/

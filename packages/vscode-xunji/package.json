@@ -1,0 +1,159 @@
+{
+  "name": "xunji-vscode",
+  "displayName": "循迹 Xunji",
+  "description": "循着真实执行轨迹读代码：侧边栏时间轴 + 点击跳源码 + 大模型讲解",
+  "version": "0.1.0",
+  "publisher": "xunji",
+  "private": true,
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onView:xunji.traces",
+    "onCommand:xunji.refresh",
+    "onCommand:xunji.openDashboard",
+    "onCommand:xunji.clearTraces",
+    "onCommand:xunji.refreshIndex",
+    "onCommand:xunji.openStep",
+    "onCommand:xunji.openTrace",
+    "onCommand:xunji.copyPrompt",
+    "onCommand:xunji.explain"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "xunji",
+          "title": "循迹",
+          "icon": "media/xunji.svg"
+        }
+      ]
+    },
+    "views": {
+      "xunji": [
+        {
+          "id": "xunji.traces",
+          "name": "操作轨迹"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "xunji.refresh",
+        "title": "循迹: 刷新轨迹",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "xunji.openDashboard",
+        "title": "循迹: 打开调试面板",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "xunji.clearTraces",
+        "title": "循迹: 清空轨迹",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "xunji.refreshIndex",
+        "title": "循迹: 重建静态索引",
+        "icon": "$(sync)"
+      },
+      {
+        "command": "xunji.openStep",
+        "title": "循迹: 打开源码位置"
+      },
+      {
+        "command": "xunji.openTrace",
+        "title": "循迹: 打开轨迹"
+      },
+      {
+        "command": "xunji.copyPrompt",
+        "title": "循迹: 复制讲解提示词",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "xunji.explain",
+        "title": "循迹: 让模型讲解这次操作",
+        "icon": "$(sparkle)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "xunji.refresh",
+          "when": "view == xunji.traces",
+          "group": "navigation@1"
+        },
+        {
+          "command": "xunji.openDashboard",
+          "when": "view == xunji.traces",
+          "group": "navigation@2"
+        },
+        {
+          "command": "xunji.refreshIndex",
+          "when": "view == xunji.traces",
+          "group": "navigation@3"
+        },
+        {
+          "command": "xunji.clearTraces",
+          "when": "view == xunji.traces",
+          "group": "navigation@4"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "xunji.copyPrompt",
+          "when": "view == xunji.traces && viewItem == xunji.trace",
+          "group": "inline@1"
+        },
+        {
+          "command": "xunji.explain",
+          "when": "view == xunji.traces && viewItem == xunji.trace",
+          "group": "inline@2"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "循迹",
+      "properties": {
+        "xunji.daemonUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:9527",
+          "description": "循迹守护进程地址（只监听本机）"
+        },
+        "xunji.autoRefresh": {
+          "type": "boolean",
+          "default": true,
+          "description": "自动轮询新轨迹"
+        },
+        "xunji.refreshInterval": {
+          "type": "number",
+          "default": 2000,
+          "minimum": 1000,
+          "description": "自动刷新间隔（毫秒）"
+        },
+        "xunji.workspaceRoots": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "交给守护进程建立静态索引的源码根目录；留空则使用守护进程启动参数"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "watch": "tsc -w -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.7.2"
+  }
+}

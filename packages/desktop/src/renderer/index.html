@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' http://127.0.0.1:* http://localhost:*; font-src 'self' data:;" />
+  <title>循迹 · AI 代码导读</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">循</div>
+        <div>
+          <div class="brand-name">循迹</div>
+          <div class="brand-sub">XUNJI · CODE TRACE</div>
+        </div>
+      </div>
+
+      <nav class="nav" aria-label="主导航">
+        <button class="nav-item active" data-route="project">
+          <span class="nav-icon">◈</span>
+          <span>项目阅读</span>
+        </button>
+        <button class="nav-item" data-route="traces">
+          <span class="nav-icon">⌁</span>
+          <span>运行轨迹</span>
+          <span class="nav-count" id="navTraceCount" hidden>0</span>
+        </button>
+        <button class="nav-item" data-route="agents">
+          <span class="nav-icon">✦</span>
+          <span>智能体</span>
+        </button>
+        <button class="nav-item" data-route="setup">
+          <span class="nav-icon">⊕</span>
+          <span>接入向导</span>
+        </button>
+        <button class="nav-item" data-route="settings">
+          <span class="nav-icon">⚙</span>
+          <span>设置</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-project" id="sidebarProject">
+        <div class="sidebar-project-label">当前项目</div>
+        <div class="sidebar-project-name" id="sidebarProjectName">尚未打开</div>
+        <div class="sidebar-project-stack" id="sidebarProjectStack">打开一个本地目录开始</div>
+        <button class="btn btn-ghost btn-small" id="sidebarOpenProject">打开项目</button>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="daemon-pill" id="daemonPill">
+          <span class="dot dot-idle"></span>
+          <span id="daemonPillText">守护进程未连接</span>
+        </div>
+        <div class="version" id="appVersion">v—</div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-title">
+          <h1 id="pageTitle">项目阅读</h1>
+          <p id="pageSubtitle">打开本地项目，或从 Git 地址克隆一个仓库</p>
+        </div>
+        <div class="topbar-actions" id="topbarActions"></div>
+      </header>
+
+      <section class="page" id="pageContainer" aria-live="polite"></section>
+
+      <footer class="statusbar">
+        <div class="status-left">
+          <span id="statusProject">未打开项目</span>
+          <span class="status-sep">/</span>
+          <span id="statusIndex">索引：未连接</span>
+        </div>
+        <div class="status-right">
+          <button class="linklike" id="statusDaemon">守护进程：检查中</button>
+          <span class="status-sep">·</span>
+          <span id="statusModel">模型：未配置</span>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <div class="toast-stack" id="toastStack" aria-live="assertive"></div>
+  <div id="modalRoot"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

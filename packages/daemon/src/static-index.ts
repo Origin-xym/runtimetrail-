@@ -1,0 +1,595 @@
+/**
+ * 静态索引：补探针拿不到的信息。
+ *
+ * 当前覆盖：
+ *   1. Java: `全限定类名#方法名` -> 文件 + 声明行号（跳源码的主键）
+ *   2. Vue / JS / TS: 组件名 -> 文件；handler 名 -> 行号；emit('xxx') -> 行号
+ *
+ * 不追求完整语义分析。行号只需要「跳过去能看见声明」，所以用轻量词法扫描，
+ * 不用 tree-sitter，避免引入原生依赖和编译成本。
+ */
+
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+
+import { normalizeSymbol, parseSymbol } from '@xunji/protocol';
+import type { IndexStatus, SourceLocation } from '@xunji/protocol';
+
+const IGNORE_DIRS = new Set([
+  'node_modules',
+  '.git',
+  '.idea',
+  '.vscode',
+  'target',
+  'dist',
+  'build',
+  'out',
+  'coverage',
+  'logs',
+  'edge-profile',
+  '.gradle',
+  '.next',
+  '.nuxt',
+  '.cache',
+  '__pycache__',
+  'vendor'
+]);
+
+const SOURCE_EXT = new Set(['.java', '.vue', '.js', '.ts', '.mjs', '.jsx', '.tsx']);
+const MAX_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_FILES = 40_000;
+
+interface TypeDecl {
+  name: string;
+  fqcn: string;
+  kind: string;
+  declIndex: number;
+  braceIndex: number;
+  closeIndex: number;
+  bodyDepth: number;
+  parent: TypeDecl | null;
+}
+
+interface CachedText {
+  text: string;
+  lines: string[];
+}
+
+function lineStarts(text: string): number[] {
+  const starts = [0];
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) starts.push(i + 1);
+  }
+  return starts;
+}
+
+function lineAt(starts: number[], index: number): number {
+  let lo = 0;
+  let hi = starts.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (starts[mid] <= index) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  return Math.max(1, hi + 1);
+}
+
+/** 把注释、字符串、字符字面量替换为空格，保留换行和位置，便于正则/括号扫描 */
+function maskJava(src: string): string {
+  const out = src.split('');
+  let i = 0;
+  let state: 'code' | 'line' | 'block' | 'str' | 'char' = 'code';
+
+  while (i < src.length) {
+    const c = src[i];
+    const n = src[i + 1];
+
+    if (state === 'code') {
+      if (c === '/' && n === '/') {
+        out[i] = ' ';
+        out[i + 1] = ' ';
+        i += 2;
+        state = 'line';
+        continue;
+      }
+      if (c === '/' && n === '*') {
+        out[i] = ' ';
+        out[i + 1] = ' ';
+        i += 2;
+        state = 'block';
+        continue;
+      }
+      if (c === '"') {
+        out[i] = ' ';
+        i += 1;
+        state = 'str';
+        continue;
+      }
+      if (c === "'") {
+        out[i] = ' ';
+        i += 1;
+        state = 'char';
+        continue;
+      }
+      i += 1;
+      continue;
+    }
+
+    if (state === 'line') {
+      if (c === '\n') state = 'code';
+      else out[i] = ' ';
+      i += 1;
+      continue;
+    }
+
+    if (state === 'block') {
+      if (c === '*' && n === '/') {
+        out[i] = ' ';
+        out[i + 1] = ' ';
+        i += 2;
+        state = 'code';
+        continue;
+      }
+      if (c !== '\n') out[i] = ' ';
+      i += 1;
+      continue;
+    }
+
+    // string / char
+    if (c === '\\') {
+      out[i] = ' ';
+      if (i + 1 < src.length && src[i + 1] !== '\n') out[i + 1] = ' ';
+      i += 2;
+      continue;
+    }
+    if ((state === 'str' && c === '"') || (state === 'char' && c === "'")) {
+      out[i] = ' ';
+      i += 1;
+      state = 'code';
+      continue;
+    }
+    if (c !== '\n') out[i] = ' ';
+    i += 1;
+  }
+
+  return out.join('');
+}
+
+function bracePairs(masked: string): Map<number, number> {
+  const pairs = new Map<number, number>();
+  const stack: number[] = [];
+  for (let i = 0; i < masked.length; i++) {
+    const c = masked[i];
+    if (c === '{') stack.push(i);
+    else if (c === '}') {
+      const open = stack.pop();
+      if (open != null) pairs.set(open, i);
+    }
+  }
+  return pairs;
+}
+
+function findNext(masked: string, ch: string, from: number): number {
+  return masked.indexOf(ch, from);
+}
+
+function isIdentChar(c: string | undefined): boolean {
+  return !!c && /[A-Za-z0-9_$]/.test(c);
+}
+
+const JAVA_KEYWORDS = new Set([
+  'if',
+  'for',
+  'while',
+  'switch',
+  'catch',
+  'synchronized',
+  'try',
+  'return',
+  'throw',
+  'new',
+  'do',
+  'else',
+  'assert',
+  'case',
+  'this',
+  'super',
+  'yield',
+  'when'
+]);
+
+function skipWsBack(text: string, i: number): number {
+  let j = i;
+  while (j >= 0 && /\s/.test(text[j])) j -= 1;
+  return j;
+}
+
+function parseJava(
+  file: string,
+  text: string,
+  javaSymbols: Map<string, SourceLocation>,
+  javaClasses: Map<string, SourceLocation>,
+  simpleClasses: Map<string, SourceLocation | null>
+): void {
+  const masked = maskJava(text);
+  const starts = lineStarts(text);
+  const pairs = bracePairs(masked);
+
+  const pkgMatch = /^\s*package\s+([\w.]+)\s*;/m.exec(masked);
+  const pkg = pkgMatch ? pkgMatch[1] : '';
+
+  const typeRe = /\b(class|interface|enum|record)\s+([A-Za-z_$][\w$]*)/g;
+  const decls: TypeDecl[] = [];
+  let match: RegExpExecArray | null;
+
+  while ((match = typeRe.exec(masked))) {
+    const kind = match[1];
+    const name = match[2];
+    const braceIndex = findNext(masked, '{', match.index + match[0].length);
+    if (braceIndex < 0) continue;
+    const closeIndex = pairs.get(braceIndex);
+    if (closeIndex == null) continue;
+
+    const parent =
+      decls
+        .filter((d) => d.braceIndex < match!.index && d.closeIndex > match!.index)
+        .sort((a, b) => b.braceIndex - a.braceIndex)[0] || null;
+
+    const fqcn = parent ? `${parent.fqcn}.${name}` : pkg ? `${pkg}.${name}` : name;
+
+    decls.push({
+      name,
+      fqcn,
+      kind,
+      declIndex: match.index,
+      braceIndex,
+      closeIndex,
+      bodyDepth: 0,
+      parent
+    });
+  }
+
+  if (decls.length === 0) return;
+
+  const byBrace = new Map<number, TypeDecl>();
+  for (const d of decls) {
+    byBrace.set(d.braceIndex, d);
+    const loc: SourceLocation = { file, line: lineAt(starts, d.declIndex), kind: 'class' };
+    javaClasses.set(d.fqcn, loc);
+    const simple = d.name;
+    if (!simpleClasses.has(simple)) simpleClasses.set(simple, loc);
+    else if (simpleClasses.get(simple)?.file !== file) simpleClasses.set(simple, null);
+  }
+
+  // 一次扫描：维护花括号深度，识别类型体内的「方法声明」
+  let depth = 0;
+  for (let i = 0; i < masked.length; i++) {
+    const c = masked[i];
+    if (c === '{') {
+      depth += 1;
+      const type = byBrace.get(i);
+      if (type) type.bodyDepth = depth;
+      continue;
+    }
+    if (c === '}') {
+      depth = Math.max(0, depth - 1);
+      continue;
+    }
+    if (c !== '(') continue;
+
+    const end = skipWsBack(masked, i - 1);
+    let start = end;
+    while (start >= 0 && isIdentChar(masked[start])) start -= 1;
+    const name = masked.slice(start + 1, end + 1);
+    if (!name) continue;
+    if (JAVA_KEYWORDS.has(name)) continue;
+
+    const prev = skipWsBack(masked, start);
+    if (prev < 0) continue;
+    const prevChar = masked[prev];
+    if (prevChar === '@') continue;
+    // 方法声明前必须是返回类型 / 修饰符（标识符、>、]、?），
+    // 这样能排除字段初始化里的 `new Foo(`、`obj.call(`、`= compute(`。
+    if (!/[\w$>\]]/.test(prevChar)) continue;
+
+    // 排除 `new Foo(`：往前看一个单词
+    const beforeWordEnd = skipWsBack(masked, prev);
+    let beforeWordStart = beforeWordEnd;
+    while (beforeWordStart >= 0 && isIdentChar(masked[beforeWordStart])) beforeWordStart -= 1;
+    const beforeWord = masked.slice(beforeWordStart + 1, beforeWordEnd + 1);
+    if (beforeWord === 'new') continue;
+
+    const enclosing = decls
+      .filter((d) => d.braceIndex < i && d.closeIndex > i)
+      .sort((a, b) => b.braceIndex - a.braceIndex)[0];
+    if (!enclosing) continue;
+    if (depth !== enclosing.bodyDepth) continue;
+
+    // 找到配对的右括号，确认后面是 `{`、`;` 或 throws
+    let paren = 1;
+    let k = i + 1;
+    for (; k < masked.length; k++) {
+      if (masked[k] === '(') paren += 1;
+      else if (masked[k] === ')') {
+        paren -= 1;
+        if (paren === 0) break;
+      }
+    }
+    if (paren !== 0) continue;
+
+    let after = skipWsForward(masked, k + 1);
+    if (masked.startsWith('throws', after)) {
+      while (after < masked.length && masked[after] !== '{' && masked[after] !== ';') after += 1;
+    }
+    const afterChar = masked[after];
+    if (afterChar !== '{' && afterChar !== ';') continue;
+
+    const isConstructor = name === enclosing.name;
+    const methodKey = isConstructor ? '<init>' : name;
+    const symbol = `${enclosing.fqcn}#${methodKey}`;
+    if (!javaSymbols.has(symbol)) {
+      javaSymbols.set(symbol, { file, line: lineAt(starts, start + 1), kind: 'method' });
+    }
+  }
+}
+
+function skipWsForward(text: string, i: number): number {
+  let j = i;
+  while (j < text.length && /\s/.test(text[j])) j += 1;
+  return j;
+}
+
+function extractScript(text: string): { script: string; offset: number } {
+  const m = /<script[^>]*>([\s\S]*?)<\/script>/i.exec(text);
+  if (!m) return { script: text, offset: 0 };
+  const start = (m.index ?? 0) + m[0].indexOf(m[1]);
+  return { script: m[1], offset: start };
+}
+
+function componentName(text: string, file: string): string {
+  const { script } = extractScript(text);
+  const defineOptions = /defineOptions\s*\(\s*\{[\s\S]{0,400}?name\s*:\s*['"]([\w$-]+)['"]/.exec(script);
+  if (defineOptions) return defineOptions[1];
+  const exportDefault = /export\s+default\s*\{[\s\S]{0,600}?name\s*:\s*['"]([\w$-]+)['"]/.exec(script);
+  if (exportDefault) return exportDefault[1];
+  const defineComponent = /defineComponent\s*\(\s*\{[\s\S]{0,400}?name\s*:\s*['"]([\w$-]+)['"]/.exec(script);
+  if (defineComponent) return defineComponent[1];
+  return path.basename(file).replace(/\.\w+$/, '');
+}
+
+export class StaticIndex {
+  roots: string[] = [];
+  builtAt = 0;
+  fileCount = 0;
+  error: string | null = null;
+
+  private javaSymbols = new Map<string, SourceLocation>();
+  private javaClasses = new Map<string, SourceLocation>();
+  private simpleClasses = new Map<string, SourceLocation | null>();
+  private components = new Map<string, SourceLocation>();
+  private textCache = new Map<string, CachedText>();
+
+  constructor(roots: string[] = []) {
+    this.roots = [...new Set(roots.map((r) => path.resolve(r)))];
+  }
+
+  setRoots(roots: string[]): void {
+    this.roots = [...new Set(roots.map((r) => path.resolve(r)))];
+  }
+
+  addRoot(root: string): void {
+    const abs = path.resolve(root);
+    if (!this.roots.includes(abs)) this.roots.push(abs);
+  }
+
+  get built(): boolean {
+    return this.builtAt > 0;
+  }
+
+  async rebuild(): Promise<IndexStatus> {
+    const javaSymbols = new Map<string, SourceLocation>();
+    const javaClasses = new Map<string, SourceLocation>();
+    const simpleClasses = new Map<string, SourceLocation | null>();
+    const components = new Map<string, SourceLocation>();
+
+    const files: string[] = [];
+    for (const root of this.roots) {
+      await this.collectFiles(root, files, 0);
+      if (files.length >= MAX_FILES) break;
+    }
+
+    this.textCache.clear();
+
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(8, Math.max(1, files.length)) }, async () => {
+      while (cursor < files.length) {
+        const file = files[cursor++];
+        if (!file) return;
+        try {
+          const text = await this.readText(file);
+          const ext = path.extname(file).toLowerCase();
+          if (ext === '.java') {
+            parseJava(file, text, javaSymbols, javaClasses, simpleClasses);
+          } else if (ext === '.vue' || ext === '.js' || ext === '.ts' || ext === '.mjs' || ext === '.jsx' || ext === '.tsx') {
+            const name = componentName(text, file);
+            if (!components.has(name)) components.set(name, { file, line: 1 });
+            const base = path.basename(file).replace(/\.\w+$/, '');
+            if (base !== name && !components.has(base)) components.set(base, { file, line: 1 });
+          }
+        } catch {
+          // 单个文件失败不影响整体索引
+        }
+      }
+    });
+    await Promise.all(workers);
+
+    this.javaSymbols = javaSymbols;
+    this.javaClasses = javaClasses;
+    this.simpleClasses = simpleClasses;
+    this.components = components;
+    this.fileCount = files.length;
+    this.builtAt = Date.now();
+    this.error = null;
+
+    return this.status();
+  }
+
+  status(): IndexStatus {
+    return {
+      roots: this.roots,
+      builtAt: this.builtAt,
+      files: this.fileCount,
+      javaSymbols: this.javaSymbols.size,
+      javaClasses: this.javaClasses.size,
+      components: this.components.size,
+      error: this.error
+    };
+  }
+
+  /** symbol -> 文件 + 行号。找不到返回 null。 */
+  resolveSymbol(symbol: string): SourceLocation | null {
+    const normalized = normalizeSymbol(symbol);
+    if (!normalized) return null;
+
+    const exact = this.javaSymbols.get(normalized);
+    if (exact) return exact;
+
+    // 嵌套类：Agent 给 Outer$Inner#m，源码索引是 Outer.Inner#m
+    if (normalized.includes('$')) {
+      const alt = normalized.replace(/\$([A-Za-z_$][\w$]*)/g, '.$1');
+      const hit = this.javaSymbols.get(alt);
+      if (hit) return hit;
+    }
+
+    const { className, methodName } = parseSymbol(normalized);
+    if (!className || !methodName) return null;
+
+    // 简单类名唯一时兜底（源码里包名可能被裁剪或代理改写）
+    const simple = className.split('.').pop() || className;
+    if (this.simpleClasses.get(simple)) {
+      for (const [key, loc] of this.javaSymbols) {
+        const parsed = parseSymbol(key);
+        if (
+          parsed.methodName === methodName &&
+          (parsed.className === className || parsed.className.endsWith('.' + simple))
+        ) {
+          return loc;
+        }
+      }
+    }
+
+    // MyBatis-Plus BaseMapper 等继承方法没有项目内声明：退到接口/类的声明行，
+    // 至少能跳到「这个 mapper 在哪」，比完全无定位更有用。
+    const classLoc = this.javaClasses.get(className);
+    if (classLoc) return classLoc;
+    const simpleLoc = this.simpleClasses.get(simple);
+    if (simpleLoc) return simpleLoc;
+
+    return null;
+  }
+
+  resolveClass(className: string): SourceLocation | null {
+    return this.javaClasses.get(className) || null;
+  }
+
+  resolveComponent(name: string): SourceLocation | null {
+    if (!name) return null;
+    return this.components.get(name) || null;
+  }
+
+  /** 在指定文件里找 handler 声明行；找不到返回文件第 1 行 */
+  async resolveHandler(file: string | null | undefined, handler: string | null | undefined): Promise<SourceLocation | null> {
+    if (!file) return null;
+    const abs = path.resolve(file);
+    let text: string;
+    try {
+      text = await this.readText(abs);
+    } catch {
+      return null;
+    }
+    const { script, offset } = extractScript(text);
+    if (!handler) return null;
+    const name = handler.replace(/[^\w$]/g, '');
+    if (!name) return null;
+
+    const patterns = [
+      new RegExp(`function\\s+${escapeRegExp(name)}\\s*\\(`),
+      new RegExp(`(?:const|let|var)\\s+${escapeRegExp(name)}\\s*=`),
+      new RegExp(`\\b${escapeRegExp(name)}\\s*\\([^)]*\\)\\s*\\{`),
+      new RegExp(`\\b${escapeRegExp(name)}\\s*:`)
+    ];
+    for (const re of patterns) {
+      const m = re.exec(script);
+      if (m) {
+        return { file: abs, line: lineAt(lineStarts(text), offset + m.index), kind: 'method' };
+      }
+    }
+    return null;
+  }
+
+  /** 找不到 handler 时的兜底：定位 SFC 里的第一个 emit(...) */
+  async resolveEmit(file: string | null | undefined, label?: string | null): Promise<SourceLocation | null> {
+    if (!file) return null;
+    const abs = path.resolve(file);
+    let text: string;
+    try {
+      text = await this.readText(abs);
+    } catch {
+      return null;
+    }
+    const { script, offset } = extractScript(text);
+    let m: RegExpExecArray | null = null;
+    if (label) {
+      m = new RegExp(`emit\\s*\\(\\s*['"]${escapeRegExp(label)}['"]`).exec(script);
+    }
+    if (!m) m = /emit\s*\(\s*['"][^'"]+['"]/.exec(script);
+    if (!m) return null;
+    return { file: abs, line: lineAt(lineStarts(text), offset + m.index), kind: 'method' };
+  }
+
+  private async readText(file: string): Promise<string> {
+    const cached = this.textCache.get(file);
+    if (cached) return cached.text;
+    const text = await fsp.readFile(file, 'utf8');
+    const entry = { text, lines: text.split(/\r?\n/) };
+    if (this.textCache.size > 2000) this.textCache.clear();
+    this.textCache.set(file, entry);
+    return text;
+  }
+
+  private async collectFiles(dir: string, out: string[], depth: number): Promise<void> {
+    if (out.length >= MAX_FILES || depth > 20) return;
+    let entries;
+    try {
+      entries = await fsp.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (out.length >= MAX_FILES) return;
+      const full = path.join(dir, entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) {
+        if (IGNORE_DIRS.has(entry.name)) continue;
+        await this.collectFiles(full, out, depth + 1);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      const ext = path.extname(entry.name).toLowerCase();
+      if (!SOURCE_EXT.has(ext)) continue;
+      try {
+        const stat = await fsp.stat(full);
+        if (stat.size > MAX_FILE_BYTES) continue;
+      } catch {
+        continue;
+      }
+      out.push(full);
+    }
+  }
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export { maskJava };

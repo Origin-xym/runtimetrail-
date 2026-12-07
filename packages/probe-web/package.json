@@ -1,0 +1,11 @@
+{
+  "name": "@xunji/probe-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "循迹浏览器探针与 Vite 注入插件",
+  "exports": {
+    ".": "./vite-plugin.mjs",
+    "./probe": "./probe.js"
+  }
+}

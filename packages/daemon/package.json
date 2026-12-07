@@ -1,0 +1,19 @@
+{
+  "name": "@xunji/daemon",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "循迹守护进程：接收事件、重建调用路径、折叠降噪、静态索引",
+  "main": "./dist/server.js",
+  "types": "./dist/server.d.ts",
+  "bin": {
+    "xunji-daemon": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/cli.js"
+  },
+  "dependencies": {
+    "@xunji/protocol": "0.1.0"
+  }
+}

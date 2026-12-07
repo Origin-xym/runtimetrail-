@@ -1,0 +1,19 @@
+{
+  "name": "@xunji/protocol",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "循迹事件协议 v1：类型、校验、符号归一、折叠与会话规则",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  }
+}
