@@ -6,7 +6,8 @@
 | [`接入指南.md`](接入指南.md) | 守护进程、浏览器探针、Java Agent 的具体接入命令 | 第一次跑通真实轨迹 |
 | [`客户端需求.md`](客户端需求.md) | 桌面客户端需求、验收项、实现备注 | 改桌面 UI / 产品验收 |
 | [`开发进度.md`](开发进度.md) | 里程碑、验证记录、已知限制 | 接手开发、判断现状 |
-| [`版本档案-0.3.2.md`](版本档案-0.3.2.md) | 当前版本：修复 Agent 丢失 `MethodParameters` 导致 Spring `@RequestParam` 500，并保留 Service/Mapper/SQL 轨迹 | 新对话快速接手 |
+| [`版本档案-0.3.3.md`](版本档案-0.3.3.md) | 当前版本：新增 Python 运行时探针，静态索引支持 `.py` | 新对话快速接手 |
+| [`版本档案-0.3.2.md`](版本档案-0.3.2.md) | 修复 Agent 丢失 `MethodParameters` 导致 Spring `@RequestParam` 500，并保留 Service/Mapper/SQL 轨迹 | 追溯历史 |
 | [`发布流程.md`](发布流程.md) | 版本号、Windows 安装包构建、GitHub Releases 自动发布与资产说明 | 发版、排查发布失败 |
 | [`screenshots/`](screenshots/) | 客户端界面截图 | README / 发布页配图 |
 
