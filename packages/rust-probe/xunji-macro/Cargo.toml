@@ -1,0 +1,13 @@
+[package]
+name = "xunji-macro"
+version = "0.1.0"
+edition = "2021"
+description = "循迹 Rust #[trace] 属性宏"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+syn = { version = "2", features = ["full", "parsing", "printing", "proc-macro", "derive"] }
+quote = "1"
+proc-macro2 = "1"

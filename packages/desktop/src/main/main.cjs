@@ -83,7 +83,19 @@ function runtimePaths() {
       : path.join(root, 'packages', 'probe-web', 'probe.js'),
     pyProbe: packaged
       ? path.join(process.resourcesPath, 'py-probe')
-      : path.join(root, 'packages', 'py-probe')
+      : path.join(root, 'packages', 'py-probe'),
+    nodeProbe: packaged
+      ? path.join(process.resourcesPath, 'node-probe')
+      : path.join(root, 'packages', 'node-probe'),
+    goProbe: packaged
+      ? path.join(process.resourcesPath, 'go-probe')
+      : path.join(root, 'packages', 'go-probe'),
+    rustProbe: packaged
+      ? path.join(process.resourcesPath, 'rust-probe')
+      : path.join(root, 'packages', 'rust-probe'),
+    nativeProbe: packaged
+      ? path.join(process.resourcesPath, 'native-probe')
+      : path.join(root, 'packages', 'native-probe')
   };
 }
 

@@ -43,7 +43,28 @@ const IGNORE_DIRS = new Set([
   'vendor'
 ]);
 
-const SOURCE_EXT = new Set(['.java', '.vue', '.js', '.ts', '.mjs', '.jsx', '.tsx', '.py']);
+const SOURCE_EXT = new Set([
+  '.java',
+  '.vue',
+  '.js',
+  '.cjs',
+  '.ts',
+  '.mjs',
+  '.mts',
+  '.cts',
+  '.jsx',
+  '.tsx',
+  '.py',
+  '.go',
+  '.rs',
+  '.c',
+  '.cc',
+  '.cpp',
+  '.cxx',
+  '.h',
+  '.hpp',
+  '.hh'
+]);
 
 /** 索引时保留每个文件所属的根目录，Python 模块名要靠它算相对路径 */
 interface IndexFile {
@@ -574,6 +595,266 @@ function componentName(text: string, file: string): string {
   return path.basename(file).replace(/\.\w+$/, '');
 }
 
+/* ------------------------------------------------------------------ *
+ * Node / Go / Rust / C·C++：相对路径命名空间 + # 函数名
+ * 探针只保证「能拿到符号」，行号靠这里按后缀匹配兜底。
+ * ------------------------------------------------------------------ */
+
+/** 在 maskJava 之前先把反引号字符串（Go 原始串 / JS 模板串）遮掉 */
+function maskCode(src: string): string {
+  const buf = src.split('');
+  let i = 0;
+  while (i < src.length) {
+    if (src[i] === '`') {
+      buf[i] = ' ';
+      i += 1;
+      while (i < src.length && src[i] !== '`') {
+        if (src[i] !== '\n') buf[i] = ' ';
+        i += 1;
+      }
+      if (i < src.length) {
+        buf[i] = ' ';
+        i += 1;
+      }
+      continue;
+    }
+    i += 1;
+  }
+  return maskJava(buf.join(''));
+}
+
+function relNoExt(root: string, file: string): string {
+  const rel = path.relative(root, file).split(path.sep).join('/');
+  return rel.replace(/\.[^./]+$/, '');
+}
+
+/** 注册完整路径 + 末尾 1~3 段，容忍 crate / 子包前缀差异 */
+function codeAliases(rel: string): string[] {
+  const segs = rel.split('/').filter(Boolean);
+  const out = new Set<string>([rel]);
+  for (const n of [3, 2, 1]) {
+    if (segs.length > n) out.add(segs.slice(-n).join('/'));
+  }
+  return [...out];
+}
+
+type SymbolMap = Map<string, SourceLocation>;
+type ClassMap = Map<string, SourceLocation | null>;
+
+function putSymbol(map: SymbolMap, key: string, loc: SourceLocation): void {
+  if (!map.has(key)) map.set(key, loc);
+}
+
+function depthDelta(line: string): number {
+  let d = 0;
+  for (const c of line) {
+    if (c === '{') d += 1;
+    else if (c === '}') d -= 1;
+  }
+  return d;
+}
+
+const CODE_KEYWORDS = new Set([
+  'if',
+  'for',
+  'while',
+  'switch',
+  'catch',
+  'return',
+  'function',
+  'sizeof',
+  'else',
+  'do',
+  'try',
+  'new',
+  'delete',
+  'throw'
+]);
+
+function parseJs(
+  file: string,
+  root: string,
+  text: string,
+  symbols: SymbolMap,
+  classes: SymbolMap,
+  simpleClasses: ClassMap
+): void {
+  const masked = maskCode(text);
+  const lines = masked.split(/\r?\n/);
+  const rel = relNoExt(root, file);
+  const aliases = codeAliases(rel);
+
+  let currentClass: string | null = null;
+  let classDepth = 0;
+  let depth = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+
+    const classMatch = /^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+([A-Za-z_$][\w$]*)/.exec(line);
+    if (classMatch) {
+      currentClass = classMatch[1];
+      classDepth = depth;
+      const loc: SourceLocation = { file, line: i + 1, kind: 'class' };
+      for (const alias of aliases) putSymbol(classes, `${alias}.${currentClass}`, loc);
+      if (!simpleClasses.has(currentClass)) simpleClasses.set(currentClass, loc);
+      else if (simpleClasses.get(currentClass)?.file !== file) simpleClasses.set(currentClass, null);
+    }
+
+    const fnMatch =
+      /^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/.exec(line) ||
+      /^\s*(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:function\b|\()/.exec(line);
+    if (fnMatch && !CODE_KEYWORDS.has(fnMatch[1])) {
+      const loc: SourceLocation = { file, line: i + 1, kind: 'method' };
+      for (const alias of aliases) putSymbol(symbols, `${alias}#${fnMatch[1]}`, loc);
+    }
+
+    if (currentClass) {
+      const methodMatch =
+        /^\s+(?:static\s+|async\s+|get\s+|set\s+|\*\s*)*([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*(?::\s*[^{]+)?\{/.exec(line);
+      if (methodMatch && !CODE_KEYWORDS.has(methodMatch[1]) && methodMatch[1] !== 'constructor') {
+        const loc: SourceLocation = { file, line: i + 1, kind: 'method' };
+        for (const alias of aliases) putSymbol(symbols, `${alias}.${currentClass}#${methodMatch[1]}`, loc);
+      }
+    }
+
+    depth += depthDelta(line);
+    if (currentClass && depth <= classDepth && line.includes('}')) currentClass = null;
+  }
+}
+
+function parseGo(
+  file: string,
+  root: string,
+  text: string,
+  symbols: SymbolMap,
+  classes: SymbolMap,
+  simpleClasses: ClassMap
+): void {
+  const masked = maskCode(text);
+  const lines = masked.split(/\r?\n/);
+  const relDir = relNoExt(root, file).split('/').slice(0, -1).join('/') || 'main';
+  const aliases = codeAliases(relDir);
+
+  let pkg = relDir.split('/').pop() || 'main';
+  const pkgMatch = /^\s*package\s+([A-Za-z_]\w*)/m.exec(masked);
+  if (pkgMatch) pkg = pkgMatch[1];
+
+  const pkgAliases = new Set<string>([...aliases, pkg]);
+
+  const put = (scope: string, name: string, loc: SourceLocation): void => {
+    for (const alias of pkgAliases) putSymbol(symbols, scope ? `${alias}.${scope}#${name}` : `${alias}#${name}`, loc);
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+
+    const typeMatch = /^\s*type\s+([A-Za-z_]\w*)\s+(?:struct|interface)\b/.exec(line);
+    if (typeMatch) {
+      const loc: SourceLocation = { file, line: i + 1, kind: 'class' };
+      for (const alias of pkgAliases) putSymbol(classes, `${alias}.${typeMatch[1]}`, loc);
+      if (!simpleClasses.has(typeMatch[1])) simpleClasses.set(typeMatch[1], loc);
+      else if (simpleClasses.get(typeMatch[1])?.file !== file) simpleClasses.set(typeMatch[1], null);
+      continue;
+    }
+
+    const methodMatch = /^\s*func\s+\(\s*\w+\s+\*?([A-Za-z_]\w*)\s*\)\s*([A-Za-z_]\w*)\s*\(/.exec(line);
+    if (methodMatch) {
+      put(methodMatch[1], methodMatch[2], { file, line: i + 1, kind: 'method' });
+      continue;
+    }
+
+    const fnMatch = /^\s*func\s+([A-Za-z_]\w*)\s*\(/.exec(line);
+    if (fnMatch) put('', fnMatch[1], { file, line: i + 1, kind: 'method' });
+  }
+}
+
+function parseRust(
+  file: string,
+  root: string,
+  text: string,
+  symbols: SymbolMap,
+  classes: SymbolMap,
+  simpleClasses: ClassMap
+): void {
+  const masked = maskCode(text);
+  const lines = masked.split(/\r?\n/);
+  const rel = relNoExt(root, file);
+  const aliases = codeAliases(rel);
+
+  let implType: string | null = null;
+  let implDepth = 0;
+  let depth = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+
+    const implMatch = /^\s*impl(?:<[^>]*>)?\s+(?:[A-Za-z_][\w:<>,\s]*?\s+for\s+)?([A-Za-z_]\w*)/.exec(line);
+    if (implMatch) {
+      implType = implMatch[1];
+      implDepth = depth;
+    }
+
+    const fnMatch = /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:const\s+)?(?:unsafe\s+)?fn\s+([A-Za-z_]\w*)/.exec(line);
+    if (fnMatch) {
+      const loc: SourceLocation = { file, line: i + 1, kind: 'method' };
+      for (const alias of aliases) {
+        putSymbol(symbols, implType ? `${alias}.${implType}#${fnMatch[1]}` : `${alias}#${fnMatch[1]}`, loc);
+      }
+    }
+
+    const structMatch = /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait)\s+([A-Za-z_]\w*)/.exec(line);
+    if (structMatch) {
+      const loc: SourceLocation = { file, line: i + 1, kind: 'class' };
+      for (const alias of aliases) putSymbol(classes, `${alias}.${structMatch[1]}`, loc);
+      if (!simpleClasses.has(structMatch[1])) simpleClasses.set(structMatch[1], loc);
+      else if (simpleClasses.get(structMatch[1])?.file !== file) simpleClasses.set(structMatch[1], null);
+    }
+
+    depth += depthDelta(line);
+    if (implType && depth <= implDepth && line.includes('}')) implType = null;
+  }
+}
+
+function parseNative(
+  file: string,
+  root: string,
+  text: string,
+  symbols: SymbolMap,
+  classes: SymbolMap,
+  simpleClasses: ClassMap
+): void {
+  const masked = maskCode(text);
+  const lines = masked.split(/\r?\n/);
+  const rel = relNoExt(root, file);
+  const aliases = codeAliases(rel);
+
+  const fnRe =
+    /^\s*(?:[A-Za-z_][\w:<>,\[\]\*&\s]*?\s+)?([A-Za-z_]\w*(?:::[A-Za-z_~]\w*)?)\s*\([^;{}]*\)\s*(?:const\s*)?(?:noexcept\s*)?\{/;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line.trim() || line.trimStart().startsWith('#')) continue;
+    const m = fnRe.exec(line);
+    if (!m) continue;
+    const raw = m[1];
+    const name = raw.includes('::') ? raw.split('::').pop()! : raw;
+    if (CODE_KEYWORDS.has(name)) continue;
+
+    const loc: SourceLocation = { file, line: i + 1, kind: 'method' };
+    for (const alias of aliases) {
+      if (raw.includes('::')) {
+        putSymbol(symbols, `${alias}.${raw.replace('::', '.')}#${name}`, loc);
+        // C/C++ 探针拿到的是 __func__，只有方法名，补一条裸名别名
+        putSymbol(symbols, `${alias}#${name}`, loc);
+      } else {
+        putSymbol(symbols, `${alias}#${name}`, loc);
+      }
+    }
+  }
+}
+
+
 export class StaticIndex {
   roots: string[] = [];
   builtAt = 0;
@@ -584,6 +865,8 @@ export class StaticIndex {
   private javaClasses = new Map<string, SourceLocation>();
   private pythonSymbols = new Map<string, SourceLocation>();
   private pythonClasses = new Map<string, SourceLocation>();
+  private codeSymbols = new Map<string, SourceLocation>();
+  private codeClasses = new Map<string, SourceLocation>();
   private simpleClasses = new Map<string, SourceLocation | null>();
   private components = new Map<string, SourceLocation>();
   private textCache = new Map<string, CachedText>();
@@ -610,6 +893,8 @@ export class StaticIndex {
     const javaClasses = new Map<string, SourceLocation>();
     const pythonSymbols = new Map<string, SourceLocation>();
     const pythonClasses = new Map<string, SourceLocation>();
+    const codeSymbols = new Map<string, SourceLocation>();
+    const codeClasses = new Map<string, SourceLocation>();
     const simpleClasses = new Map<string, SourceLocation | null>();
     const components = new Map<string, SourceLocation>();
 
@@ -634,7 +919,24 @@ export class StaticIndex {
             parseJava(file, text, javaSymbols, javaClasses, simpleClasses);
           } else if (ext === '.py') {
             parsePython(file, entry.root, text, pythonSymbols, pythonClasses, simpleClasses);
-          } else if (ext === '.vue' || ext === '.js' || ext === '.ts' || ext === '.mjs' || ext === '.jsx' || ext === '.tsx') {
+          } else if (ext === '.go') {
+            parseGo(file, entry.root, text, codeSymbols, codeClasses, simpleClasses);
+          } else if (ext === '.rs') {
+            parseRust(file, entry.root, text, codeSymbols, codeClasses, simpleClasses);
+          } else if (ext === '.c' || ext === '.cc' || ext === '.cpp' || ext === '.cxx' || ext === '.h' || ext === '.hpp' || ext === '.hh') {
+            parseNative(file, entry.root, text, codeSymbols, codeClasses, simpleClasses);
+          } else if (
+            ext === '.vue' ||
+            ext === '.js' ||
+            ext === '.cjs' ||
+            ext === '.ts' ||
+            ext === '.mjs' ||
+            ext === '.mts' ||
+            ext === '.cts' ||
+            ext === '.jsx' ||
+            ext === '.tsx'
+          ) {
+            if (ext !== '.vue') parseJs(file, entry.root, text, codeSymbols, codeClasses, simpleClasses);
             const name = componentName(text, file);
             if (!components.has(name)) components.set(name, { file, line: 1 });
             const base = path.basename(file).replace(/\.\w+$/, '');
@@ -651,6 +953,8 @@ export class StaticIndex {
     this.javaClasses = javaClasses;
     this.pythonSymbols = pythonSymbols;
     this.pythonClasses = pythonClasses;
+    this.codeSymbols = codeSymbols;
+    this.codeClasses = codeClasses;
     this.simpleClasses = simpleClasses;
     this.components = components;
     this.fileCount = files.length;
@@ -668,6 +972,7 @@ export class StaticIndex {
       javaSymbols: this.javaSymbols.size,
       javaClasses: this.javaClasses.size,
       pythonSymbols: this.pythonSymbols.size,
+      codeSymbols: this.codeSymbols.size,
       components: this.components.size,
       error: this.error
     };
@@ -683,6 +988,37 @@ export class StaticIndex {
 
     const pyExact = this.pythonSymbols.get(normalized);
     if (pyExact) return pyExact;
+
+    const codeExact = this.codeSymbols.get(normalized);
+    if (codeExact) return codeExact;
+
+    // Node / Go / Rust / C：路径前缀差异（crate 目录、启动目录）按 / 逐段剥掉再查
+    {
+      const hash = normalized.indexOf('#');
+      if (hash > 0) {
+        const filePart = normalized.slice(0, hash);
+        const rest = normalized.slice(hash);
+        if (filePart.includes('/')) {
+          const segs = filePart.split('/');
+          for (let i = 1; i < segs.length; i++) {
+            const hit = this.codeSymbols.get(segs.slice(i).join('/') + rest);
+            if (hit) return hit;
+          }
+        }
+      }
+    }
+
+    // Node / Go / Rust / C：路径前缀差异（crate 目录、启动目录）逐段剥掉再查
+    const codeParsed = parseSymbol(normalized);
+    if (codeParsed.className && codeParsed.methodName) {
+      const parts = codeParsed.className.split('.');
+      for (let i = 1; i < parts.length; i++) {
+        const hit = this.codeSymbols.get(`${parts.slice(i).join('.')}#${codeParsed.methodName}`);
+        if (hit) return hit;
+      }
+      const codeClass = this.codeClasses.get(codeParsed.className);
+      if (codeClass) return codeClass;
+    }
 
     // Python 的模块名前缀随启动方式变化（collector-py.core vs core），逐段剥掉再查
     const pyParsed = parseSymbol(normalized);

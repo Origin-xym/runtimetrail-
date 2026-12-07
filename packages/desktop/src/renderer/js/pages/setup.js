@@ -145,6 +145,33 @@ function pythonCommand(paths) {
   ].join('\n');
 }
 
+function otherLangsCommand(paths) {
+  const root = projectRoot() || '<项目目录>';
+  const node = paths.nodeProbe || '<xunji/packages/node-probe>';
+  const go = paths.goProbe || '<xunji/packages/go-probe>';
+  const rust = paths.rustProbe || '<xunji/packages/rust-probe>';
+  const native = paths.nativeProbe || '<xunji/packages/native-probe>';
+  return [
+    '# Node.js（预加载，不改业务代码）',
+    `$env:NODE_OPTIONS = '--require "${node}\\register.cjs"'`,
+    `$env:XUNJI_NODE_ROOTS = "${root}"; $env:XUNJI_NODE_ENTRY = "main"; node app.js`,
+    '',
+    '# Go（先自动插桩，再运行）',
+    `go mod edit -replace=xunji-probe="${go}"`,
+    'go run xunji-probe/cmd/xunji-instrument -dir . -probe xunji-probe/xunji',
+    `$env:XUNJI_GO_ENTRY = "summarize"; go run .`,
+    '',
+    '# Rust（属性宏，见 ' + rust + '）',
+    '# #[xunji_probe::trace] fn summarize(..)',
+    `$env:XUNJI_RUST_ENTRY = "list"; cargo run`,
+    '',
+    '# C / C++（头文件宏，见 ' + native + '）',
+    '# XUNJI_BEGIN(); ... XUNJI_END();  或 C++ 用 XUNJI_TRACE();',
+    `$env:XUNJI_NATIVE_ENTRY = "summarize"`,
+    'gcc main.c xunji_probe.c -lws2_32 -o app.exe && app.exe'
+  ].join('\n');
+}
+
 function statusHtml(daemon) {
   if (!daemon) return '<span class="dot dot-idle"></span> 检查中…';
   if (daemon.connected) return '<span class="dot dot-ok"></span> 在线';
@@ -157,8 +184,8 @@ function probesHtml(daemon) {
   return probes.map((p) => {
     const info = p.probe || p;
     const id = info.id || info.probeId || info.kind || 'probe';
-    const lang = info.lang || (String(id).startsWith('py') ? 'python' : String(id).startsWith('js') ? 'js' : 'java');
-    const color = lang === 'java' ? 'blue' : 'accent';
+    const lang = info.lang || (String(id).startsWith('py') ? 'python' : String(id).startsWith('js') ? 'js' : String(id).startsWith('node') ? 'node' : String(id).startsWith('go') ? 'go' : String(id).startsWith('rs') ? 'rust' : String(id).startsWith('c-') ? 'c' : 'java');
+    const color = lang === 'java' ? 'blue' : lang === 'js' ? 'blue' : 'accent';
     const last = p.lastSeen ? new Date(p.lastSeen).toLocaleTimeString('zh-CN', { hour12: false }) : '';
     return `<span class="badge ${color}" title="${esc(id)}">${esc(lang)} · ${esc(id)}${last ? ` · ${esc(last)}` : ''}</span>`;
   }).join(' ');
@@ -290,9 +317,19 @@ export async function renderSetupPage(container) {
       </section>
 
       <section class="panel setup-card">
-        <div class="panel-head"><h2>⑤ 验证接入</h2><span class="badge">看证据</span></div>
+        <div class="panel-head"><h2>⑤ Node / Go / Rust / C</h2><span class="badge accent">四种接入</span></div>
         <div class="panel-body">
-          <div class="step-title"><span class="step-no">5</span><span>看到 js-* / jvm-* / py-* 才算真的接上</span></div>
+          <div class="step-title"><span class="step-no">5</span><span>Node 预加载 · Go 自动插桩 · Rust 属性宏 · C 头文件宏</span></div>
+          <p class="faint small" style="line-height:1.7;margin:0 0 9px">Node 与 Python 一样冷启动注入；Go / Rust / C 编译成原生码，没有运行时注入，分别用插桩工具、属性宏和函数宏。四者的符号规则都是「文件/包 + # + 函数名」。</p>
+          ${codeBlock('cmdOther', otherLangsCommand(paths))}
+          <div class="setup-note">探针目录：Node <span class="mono">${esc(paths.nodeProbe || '未找到')}</span>；Go <span class="mono">${esc(paths.goProbe || '未找到')}</span>；Rust <span class="mono">${esc(paths.rustProbe || '未找到')}</span>；C <span class="mono">${esc(paths.nativeProbe || '未找到')}</span>。</div>
+        </div>
+      </section>
+
+      <section class="panel setup-card">
+        <div class="panel-head"><h2>⑥ 验证接入</h2><span class="badge">看证据</span></div>
+        <div class="panel-body">
+          <div class="step-title"><span class="step-no">6</span><span>看到 js-* / jvm-* / py-* / node-* / go-* / rs-* / c-* 才算真的接上</span></div>
           <div class="faint small" style="margin-bottom:8px">当前探针：</div>
           <div id="setupProbes" style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:11px"></div>
           <div class="setup-note">客户端 v${esc((state.config && state.config.appVersion) || '—')}；下方是守护进程日志，首行版本为守护进程版本。</div>

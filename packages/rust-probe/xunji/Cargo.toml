@@ -1,0 +1,8 @@
+[package]
+name = "xunji-probe"
+version = "0.1.0"
+edition = "2021"
+description = "循迹 Rust 运行时探针"
+
+[dependencies]
+xunji-macro = { path = "../xunji-macro" }

@@ -27,11 +27,11 @@ Windows 安装包和独立 Java Agent 发布在 [GitHub Releases](../../releases
 ## 五层结构
 
 ```
-浏览器探针 / Java Agent / Python 探针  →  守护进程 127.0.0.1:9527  →  VS Code 插件 / 桌面客户端  →  大模型讲解
+浏览器 / JS / Java / Python / Node / Go / Rust / C·C++ 探针  →  守护进程 127.0.0.1:9527  →  VS Code 插件 / 桌面客户端  →  大模型讲解
       （事实）                  （切分 / 折叠 / 索引）        （时间轴 / 跳源码）              （分层解释）
 ```
 
-- **探针**：浏览器 JS 探针 + Java Agent + Python 探针，分别采集用户操作、HTTP、服务端入口、方法调用、SQL；MyBatis `<foreach>` 会展开成实际参数值。Python 探针通过 httpx 头传播并入 Java 轨迹。
+- **探针**：浏览器 JS 探针 + Java Agent + Python / Node / Go / Rust / C·C++ 探针，分别采集用户操作、HTTP、服务端入口、方法调用、SQL；MyBatis `<foreach>` 会展开成实际参数值。跨语言统一用 `X-Xunji-Trace-Id` 头传播，Python 的 httpx、Node 的 http/fetch、Go 的 RoundTripper 都会带入同一条轨迹。
 - **守护进程**：按 `traceId` 切会话，按 `parentSpanId` 重建调用树，按 `(symbol, parentSymbol)` 折叠循环，静态索引补文件行号；面板支持 `/#trace=<id>` 深链。
 - **VS Code 插件**：侧边栏时间轴，点击任意一步跳到源码；可复制讲解提示词或调用 VS Code 语言模型。
 - **桌面客户端**：打开本地项目或 Git 克隆，文件树 + 只读源码 + AI 导读；打开项目后自动启动守护进程、带探针的 Vite，并检测、附加运行中的 Java 后端 JVM。
@@ -48,6 +48,10 @@ Windows 安装包和独立 Java Agent 发布在 [GitHub Releases](../../releases
 | `@xunji/probe-web` 浏览器探针 v3 | 完成，已通过内置演示页 E2E |
 | `xunji-agent` Java Agent | 完成，已在真实 Spring Boot + MyBatis 项目跑通 |
 | `xunji-py-probe` Python 探针 | 完成；基于 `sys.monitoring`，已在常驻采集器验证 |
+| `xunji-node-probe` Node 探针 | 完成；`--require` 预加载，已在示例项目跑通 4 步调用链 |
+| `xunji-go-probe` Go 探针 | 完成；运行时库 + AST 插桩工具，示例项目命中 2 步行号 |
+| `xunji-rust-probe` Rust 探针 | 完成；`#[trace]` 属性宏 + thread_local 栈 |
+| `xunji-native-probe` C/C++ 探针 | 完成；`XUNJI_BEGIN/END` 宏 + C++ RAII |
 | `xunji-vscode` VS Code 插件 | 完成；时间轴 / 跳源码 / 复制提示词 / 可选 `vscode.lm`；Extension Host 冒烟与 1.149.0 真机回归均通过 |
 | `@xunji/desktop` 桌面客户端 | 完成；项目阅读 / AI 导读 / 轨迹台 / 本机 Agent（CodeBuddy / 豆包 CLI）/ 打开即自动接入 / NSIS 安装包，内置守护进程与 Agent |
 | 大模型讲解 | 插件内可选接入 + 提示词降级；桌面端支持任意 OpenAI 兼容接口，尚未做专门的讲解质量评测 |
@@ -154,7 +158,28 @@ python your_entry.py
 
 `XUNJI_PY_ENTRY` 是业务轮次入口：命中时切断旧 trace、开启新轨迹，常驻服务因此每轮一条轨迹，启动阶段不会灌进来。只采 `XUNJI_PY_ROOTS` 内的函数，`site-packages` 与 `.venv` 自动跳过。详见 [`packages/py-probe/README.md`](packages/py-probe/README.md)。
 
-### 6. 运行 VS Code 插件
+### 6. 接入 Node / Go / Rust / C·C++
+
+```powershell
+# Node：预加载，不改代码
+$env:NODE_OPTIONS = '--require "D:\...\packages\node-probe\register.cjs"'
+$env:XUNJI_NODE_ROOTS = "D:\your-project"
+node app.js
+
+# Go：插桩工具 + 运行时库
+go mod edit -replace=xunji-probe=D:\...\packages\go-probe
+go run xunji-probe/cmd/xunji-instrument -dir ./internal -probe xunji-probe/xunji
+
+# Rust：属性宏
+# #[xunji_probe::trace] 标在函数 / 方法上，main 里 hello() / flush()
+
+# C/C++：宏
+# XUNJI_BEGIN(); ... XUNJI_END();  并链接 xunji_probe.c（Windows 加 -lws2_32）
+```
+
+四者都支持 `XUNJI_*_ENTRY` 指定轮次入口、`XUNJI_DAEMON` 指定守护进程。逐项说明见 [`docs/接入指南.md`](docs/接入指南.md) 3.8–3.11 与各探针 README。
+
+### 7. 运行 VS Code 插件
 
 ```bash
 npm run build:ext
@@ -162,7 +187,7 @@ npm run build:ext
 
 用 VS Code 打开 `packages/vscode-xunji`，按 `F5` 启动 Extension Development Host。默认连接 `http://127.0.0.1:9527`。
 
-### 7. 运行桌面客户端
+### 8. 运行桌面客户端
 
 ```bash
 npm run client
@@ -213,6 +238,10 @@ runtimetrail/
 │  ├─ daemon/         HTTP API、内存存储、路径重建、静态索引、面板、演示页
 │  ├─ probe-web/      浏览器探针 probe.js + Vite 插件 + 零侵入启动器
 │  ├─ py-probe/       Python 探针（sys.monitoring + PYTHONPATH 注入）
+│  ├─ node-probe/     Node 探针（--require 预加载 + Module._load 包装）
+│  ├─ go-probe/       Go 探针（运行时库 + AST 插桩工具）
+│  ├─ rust-probe/     Rust 探针（#[trace] 属性宏 + 运行时 crate）
+│  ├─ native-probe/   C/C++ 探针（宏 + socket 上报）
 │  ├─ agent-java/     Java Agent（ByteBuddy + MyBatis SQL）
 │  ├─ vscode-xunji/   VS Code 插件
 │  └─ desktop/        Electron 桌面客户端（项目阅读 / AI 导读 / 轨迹 / 接入向导）
@@ -239,6 +268,8 @@ runtimetrail/
 - VS Code 插件的 `vscode.lm` 通道取决于用户安装的模型；没有可用模型时自动降级为复制提示词。
 - 静态索引是轻量词法扫描，不是完整编译器前端；泛型/多行声明已覆盖，但 Lombok 生成的方法没有源码行，只能退到类声明行。
 - Python 探针需要 3.12+ 的 `sys.monitoring`；`asyncio.create_task` 新开的任务暂不继承父 trace，`XUNJI_PY_ENTRY` 才会给它开新轨迹。
+- Node 探针只覆盖 CommonJS `require`，ESM 的具名导入不经过 `Module._load`；只采集导出函数和类原型方法。
+- Go 探针只插桩带 `context.Context` 的函数；Rust 探针的 thread_local 栈在 `async` 任务间会串上下文，异步函数建议改用手动 `enter`。C/C++ 必须手动加 `XUNJI_BEGIN/END`，C 里提前 `return` 需自己补 `XUNJI_END()`。
 - VS Code 插件的 TreeView 已在 1.149.0 真机验证轨迹列表、逐层展开、点击跳源码和状态栏；`vscode.lm` 模型讲解取决于本机模型，未做专门质量评测。
 
 细节见 [`docs/接入指南.md`](docs/接入指南.md)、[`docs/开发进度.md`](docs/开发进度.md) 和 [`docs/版本档案-0.2.1.md`](docs/版本档案-0.2.1.md)。

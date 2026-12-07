@@ -163,6 +163,8 @@ export interface IndexStatus {
   javaClasses: number;
   /** Python def / 方法声明的索引条数（含模块名后缀别名） */
   pythonSymbols?: number;
+  /** Node / Go / Rust / C·C++ 函数声明的索引条数 */
+  codeSymbols?: number;
   components: number;
   error?: string | null;
 }

@@ -22,3 +22,10 @@ packages/agent-java/logs/
 config.local.*
 packages/desktop/release/
 packages/desktop/dist/
+
+# Rust / C 构建产物
+target/
+*.exe
+*.o
+*.obj
+*.pdb
