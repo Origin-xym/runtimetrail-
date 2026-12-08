@@ -69,7 +69,10 @@ function renderLanguageList(snapshot) {
     return;
   }
   el.innerHTML = list.map((item) => {
-    const meta = langStatusMeta(item);
+    const backendPending = snapshot && snapshot.backend && snapshot.backend.status && snapshot.backend.status !== 'attached';
+    const meta = item.id === 'java' && backendPending
+      ? { status: 'pending', cls: '', label: '等待后端', dot: 'dot-idle' }
+      : langStatusMeta(item);
     const entry = item.entry && item.entry.label ? item.entry.label : '未找到可运行入口';
     const canRetry = item.auto && ['error', 'stopped', 'done'].includes(meta.status);
     const canStop = meta.status === 'running' || meta.status === 'starting';
@@ -156,7 +159,7 @@ function renderAutoState(snapshot) {
     } else if (backend.status === 'attached') {
       hintEl.textContent = `后端 Agent 已附加${backend.pid ? `（PID ${backend.pid}）` : ''}。触发一次页面操作或请求，就能看到 jvm-* 轨迹。`;
     } else if (it.active && backend.status === 'waiting') {
-      hintEl.textContent = '后端还没有启动。按你平时的方式启动后端即可，循迹每 5 秒扫描一次，检测到后自动附加 Agent。';
+      hintEl.textContent = '后端还没有启动。前端页面先不自动打开，避免代理报错；按你平时的方式启动后端即可，循迹每 5 秒扫描一次，检测到后自动附加 Agent 并打开前端。';
     } else if (frontend.status === 'running') {
       hintEl.textContent = `前端探针已启动：${autoFrontendUrl}。页面里的请求会自动带上 trace id。`;
     } else if (runningLangs.length) {

@@ -44,7 +44,7 @@ npm run client:dev
 npm run pack:win
 ```
 
-产物：`packages\desktop\release\RuntimeTrail-Setup-0.3.5.exe`。
+产物：`packages\desktop\release\RuntimeTrail-Setup-0.3.6.exe`。
 
 推送 `v*` 标签后，GitHub Actions 会重新构建安装包并上传到 Releases；本地 `release\` 目录不进入 Git。
 
@@ -94,6 +94,8 @@ build/icon.png         应用图标源文件
 ## 相关文档
 
 - 需求基线：`../../docs/客户端需求.md`
-- 版本档案与迭代交接：`../../docs/版本档案-0.3.5.md`
+- 版本档案与迭代交接：`../../docs/版本档案-0.3.6.md`
 - 守护进程/协议说明：`../../README.md`
 - 接入指南：`../../docs/接入指南.md`
+
+

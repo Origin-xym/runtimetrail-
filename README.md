@@ -275,7 +275,7 @@ runtimetrail/
 - Go 探针只插桩带 `context.Context` 的函数；Rust 探针的 thread_local 栈在 `async` 任务间会串上下文，异步函数建议改用手动 `enter`。C/C++ 手动接入时需要自己加 `XUNJI_BEGIN/END`；桌面端只对纯 C 单入口项目自动插桩。
 - VS Code 插件的 TreeView 已在 1.149.0 真机验证轨迹列表、逐层展开、点击跳源码和状态栏；`vscode.lm` 模型讲解取决于本机模型，未做专门质量评测。
 
-细节见 [`docs/接入指南.md`](docs/接入指南.md)、[`docs/开发进度.md`](docs/开发进度.md) 和 [`docs/版本档案-0.3.5.md`](docs/版本档案-0.3.5.md)。
+细节见 [`docs/接入指南.md`](docs/接入指南.md)、[`docs/开发进度.md`](docs/开发进度.md) 和 [`docs/版本档案-0.3.6.md`](docs/版本档案-0.3.6.md)。
 
 ## 参与贡献
 
@@ -288,3 +288,4 @@ runtimetrail/
 ## License
 
 MIT。见 [`LICENSE`](LICENSE)。
+

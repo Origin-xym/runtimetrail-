@@ -49,6 +49,7 @@ let managedDaemon = null;
 let integration = null;
 let integrationTimer = null;
 let integrationFrontendChild = null;
+let pendingFrontendOpen = null;
 let integrationInstallChild = null;
 let integrationStarting = false;
 let integrationLangChildren = new Map();
@@ -853,6 +854,17 @@ function setLanguageState(id, patch) {
   emitIntegration();
 }
 
+function openFrontendAfterBackend() {
+  if (integration && integration.frontend && integration.frontend.status === 'running') {
+    setFrontendState({ message: '已启动，后端已连接' });
+  }
+  const pending = pendingFrontendOpen;
+  if (!pending) return;
+  setTimeout(() => {
+    if (pendingFrontendOpen === pending) pending();
+  }, 300);
+}
+
 function findFreePort(start = 5174, limit = 30) {
   return new Promise((resolve) => {
     let port = start;
@@ -1082,15 +1094,34 @@ async function startFrontendProbe(project, daemon) {
   integrationLog(`启动前端探针：${frontend.root} → ${url}`);
 
   let opened = false;
+  let heldLogged = false;
+  const backendExpected = Boolean(project.backend);
+  const backendReady = () => {
+    if (!backendExpected) return true;
+    const state = integration && integration.backend;
+    return Boolean(state && state.status === 'attached' && state.probe);
+  };
   const openPage = () => {
+    if (pendingFrontendOpen !== openPage) return;
     if (opened || !integration || !integration.active) return;
     if (integration.frontend && integration.frontend.status === 'error') return;
+    if (!backendReady()) {
+      if (!heldLogged) {
+        heldLogged = true;
+        integrationLog('后端还没有启动，先不自动打开前端页面；检测到后端 JVM 并连上 Agent 后会自动打开，也可以点「打开前端页面」。');
+      }
+      return;
+    }
     opened = true;
+    heldLogged = false;
     if (integration.frontend) integration.frontend.opened = true;
+    if (pendingFrontendOpen === openPage) pendingFrontendOpen = null;
     shell.openExternal(url).catch(() => {});
   };
+  pendingFrontendOpen = openPage;
 
   let buffer = '';
+  let proxyWarned = false;
   const pushLog = (chunk) => {
     buffer += chunk.toString('utf8');
     const lines = buffer.split(/\r?\n/);
@@ -1099,11 +1130,24 @@ async function startFrontendProbe(project, daemon) {
       const line = raw.replace(/\x1b\[[0-9;]*m/g, '').trim();
       if (!line) continue;
       if (/crashpad|disk_cache|gpu_disk_cache/i.test(line)) continue;
+      // 后端未启动时，Vite 每次请求都会打一段代理错误；只提示一次，避免刷屏
+      if (/http proxy error|^Error: connect ECONN|^Error: read ECONN/i.test(line)) {
+        if (!proxyWarned) {
+          proxyWarned = true;
+          integrationLog('后端未启动，Vite 代理暂时连不上；启动后端后会自动恢复。');
+        }
+        continue;
+      }
+      if (/^at\s+(TCPConnectWrap|process\.processTicksAndRejections|async\b)|^at\s+.*node:(net|internal)/.test(line)) continue;
       integrationLog(`[vite] ${line}`);
       const match = line.match(/\[xunji\]\s+ready\s+url=(\S+)/);
       if (match && match[1]) {
         url = match[1];
-        setFrontendState({ status: 'running', url, message: '已启动' });
+        setFrontendState({
+          status: 'running',
+          url,
+          message: backendExpected && !backendReady() ? '已启动，等待后端' : '已启动'
+        });
         setIntegrationStep('frontend', 'ok', `已启动 ${url}`);
         setTimeout(openPage, 200);
       }
@@ -1228,6 +1272,7 @@ async function attachBackend(candidate) {
     setBackendState({ status: 'attached', probe, message: `已连接 ${probe}` });
     setIntegrationStep('backend', 'ok', `已连接 ${probe}`);
     integrationLog(`后端探针已上线：${probe}`);
+    openFrontendAfterBackend();
   } else {
     setBackendState({
       status: 'warn',
@@ -1267,6 +1312,7 @@ async function scanBackend(force = false) {
       if (probe) {
         setBackendState({ status: 'attached', pid: attached.pid, probe, message: `已连接 ${probe}` });
         setIntegrationStep('backend', 'ok', `已连接 ${probe}`);
+        openFrontendAfterBackend();
       } else {
         setBackendState({
           status: 'warn',
@@ -1399,6 +1445,7 @@ async function stopLanguages() {
 
 async function stopIntegration() {
   integrationGeneration += 1;
+  pendingFrontendOpen = null;
   await stopLanguages();
   if (integrationTimer) {
     clearInterval(integrationTimer);
