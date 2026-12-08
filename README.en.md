@@ -29,7 +29,7 @@ Local daemon (127.0.0.1:9527)
 - **Browser probe**: captures clicks, inputs, submits, component chains, fetch/XHR, and SPA navigation; injects `X-Xunji-Trace-Id`.
 - **Java Agent**: ByteBuddy instrumentation for Spring `DispatcherServlet`, method enter/exit, MyBatis SQL, and thread-pool context propagation.
 - **Daemon**: in-memory trace store, call-tree reconstruction, loop folding, static symbol index, debug dashboard, and demo page.
-- **Desktop client**: project reading, syntax highlighting, selection-aware AI explanations, trace viewer, auto-integration on project open, local agent management. Opening a project scans its language mix, starts the daemon, a probe-enabled Vite server, and auto-runs Node / Python / Go / Rust / C probes in temporary instrumented copies, then attaches to a running Java backend JVM automatically.
+- **Desktop client**: project reading, syntax highlighting, selection-aware AI explanations, trace viewer, auto-integration on project open, local agent management. Opening a project scans its language mix, starts the daemon, a probe-enabled Vite server, and auto-runs Node / Python / Go / Rust / C probes in temporary instrumented copies. If the Java backend is not running, it starts it from an executable jar, Maven wrapper or Gradle wrapper, attaches the agent to the JVM, and opens the frontend page once the backend port is listening.
 - **VS Code extension**: trace tree, jump to source, copy an explanation prompt, optional `vscode.lm`.
 
 ## Repository layout
@@ -127,7 +127,7 @@ A plain `java -jar` does not load the agent. The browser probe must also be inje
 - [Release process (Chinese)](docs/发布流程.md)
 - [Protocol v1](docs/protocol-v1.md)
 - [Integration guide (Chinese)](docs/接入指南.md)
-- [Version archive 0.3.6 (Chinese)](docs/版本档案-0.3.6.md)
+- [Version archive 0.3.7 (Chinese)](docs/版本档案-0.3.7.md)
 - [Desktop client](packages/desktop/README.md)
 - [Contributing](CONTRIBUTING.md)
 - [Security policy](SECURITY.md)

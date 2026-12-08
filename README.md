@@ -22,7 +22,8 @@ Windows 安装包和独立 Java Agent 发布在 [GitHub Releases](../../releases
 2. 自动启动本机守护进程，并把项目设为源码工作区；
 3. 自动识别 Vite 前端，用带浏览器探针的启动器起 dev server；
 4. 对能自动运行的语言，在临时副本里注入探针并启动（Node `--require`、Python `PYTHONPATH`、Go AST 插桩、Rust `#[trace]`、C/C++ 宏插桩），不改项目源码；接入页显示每种语言的状态，可单独重试或停止；
-5. 持续扫描项目根目录下的 Java 进程，发现后端 JVM 后自动附加 Agent；后端晚启动也会等它。
+5. 若 Java 后端未运行，按可执行 jar → Maven wrapper → Gradle wrapper 自动启动；持续扫描项目根目录下的 Java 进程，发现后端 JVM 后自动附加 Agent；
+6. 后端端口进入监听后自动打开前端页面；停止接入只结束客户端自己拉起的后端，手动启动的进程保留。
 
 依赖未安装时会提示一次「安装依赖并启动」，不会偷偷改项目的 lockfile。CMake / Make / Meson 工程、C 与 C++ 混编等暂不自动编译的工程，会在语言成分面板标为「需手动」并给出原因。原有手动命令收进「接入向导 → 高级」，只用于排障。
 
@@ -36,7 +37,7 @@ Windows 安装包和独立 Java Agent 发布在 [GitHub Releases](../../releases
 - **探针**：浏览器 JS 探针 + Java Agent + Python / Node / Go / Rust / C·C++ 探针，分别采集用户操作、HTTP、服务端入口、方法调用、SQL；MyBatis `<foreach>` 会展开成实际参数值。跨语言统一用 `X-Xunji-Trace-Id` 头传播，Python 的 httpx、Node 的 http/fetch、Go 的 RoundTripper 都会带入同一条轨迹。
 - **守护进程**：按 `traceId` 切会话，按 `parentSpanId` 重建调用树，按 `(symbol, parentSymbol)` 折叠循环，静态索引补文件行号；面板支持 `/#trace=<id>` 深链。
 - **VS Code 插件**：侧边栏时间轴，点击任意一步跳到源码；可复制讲解提示词或调用 VS Code 语言模型。
-- **桌面客户端**：打开本地项目或 Git 克隆，文件树 + 只读源码 + AI 导读；打开项目后自动启动守护进程、带探针的 Vite，并检测、附加运行中的 Java 后端 JVM。
+- **桌面客户端**：打开本地项目或 Git 克隆，文件树 + 只读源码 + AI 导读；打开项目后自动启动守护进程、带探针的 Vite，自动启动或附加 Java 后端 JVM，端口就绪后打开前端页面。
 - **大模型讲解**：功能概述 → 步骤 → 关键函数；输入只包含真实执行到的路径和源码位置。
 
 协议以 [`docs/protocol-v1.md`](docs/protocol-v1.md) 为准。
@@ -273,9 +274,10 @@ runtimetrail/
 - Node 探针只覆盖 CommonJS `require`，ESM 的具名导入不经过 `Module._load`；只采集导出函数和类原型方法。
 - 桌面端自动接入只覆盖「有明确入口」的语言工程；CMake / Make / Meson 的 C/C++ 工程、C 与 C++ 混编、Rust workspace 根目录会在接入页标为「需手动」，需要按文档手动接入。
 - Go 探针只插桩带 `context.Context` 的函数；Rust 探针的 thread_local 栈在 `async` 任务间会串上下文，异步函数建议改用手动 `enter`。C/C++ 手动接入时需要自己加 `XUNJI_BEGIN/END`；桌面端只对纯 C 单入口项目自动插桩。
+- 桌面端自动启动 Java 后端只支持可执行 jar、Maven wrapper、Gradle wrapper；不启动 Redis / 数据库等外部依赖，也不会执行项目自带的 `start.ps1`（避免与客户端 Vite 冲突）。
 - VS Code 插件的 TreeView 已在 1.149.0 真机验证轨迹列表、逐层展开、点击跳源码和状态栏；`vscode.lm` 模型讲解取决于本机模型，未做专门质量评测。
 
-细节见 [`docs/接入指南.md`](docs/接入指南.md)、[`docs/开发进度.md`](docs/开发进度.md) 和 [`docs/版本档案-0.3.6.md`](docs/版本档案-0.3.6.md)。
+细节见 [`docs/接入指南.md`](docs/接入指南.md)、[`docs/开发进度.md`](docs/开发进度.md) 和 [`docs/版本档案-0.3.7.md`](docs/版本档案-0.3.7.md)。
 
 ## 参与贡献
 

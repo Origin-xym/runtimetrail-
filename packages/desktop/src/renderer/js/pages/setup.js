@@ -17,7 +17,7 @@ function autoPanelHtml() {
   return `<section class="panel setup-auto">
     <div class="panel-head"><h2>自动接入</h2><span class="badge" id="autoStatusBadge">未开始</span></div>
     <div class="panel-body">
-      <p class="faint small" style="line-height:1.7;margin:0 0 10px">打开项目后先扫描语言成分，再自动启动守护进程、带探针的 Vite，以及 Node / Python / Go / Rust / C 中能自动接管的探针；检测到后端 JVM 后自动附加 Java Agent。整个过程不需要逐条复制命令。</p>
+      <p class="faint small" style="line-height:1.7;margin:0 0 10px">打开项目后先扫描语言成分，再自动启动守护进程、带探针的 Vite，以及 Node / Python / Go / Rust / C 中能自动接管的探针；Java 后端未运行时会自动启动，附加 Agent、端口就绪后打开前端。整个过程不需要逐条复制命令。</p>
       <div class="auto-langs" id="autoLangs"></div>
       <div class="auto-steps" id="autoSteps"></div>
       <div class="row" style="flex-wrap:wrap">
@@ -69,10 +69,19 @@ function renderLanguageList(snapshot) {
     return;
   }
   el.innerHTML = list.map((item) => {
-    const backendPending = snapshot && snapshot.backend && snapshot.backend.status && snapshot.backend.status !== 'attached';
-    const meta = item.id === 'java' && backendPending
-      ? { status: 'pending', cls: '', label: '等待后端', dot: 'dot-idle' }
-      : langStatusMeta(item);
+    const backendStatus = snapshot && snapshot.backend && snapshot.backend.status;
+    let meta;
+    if (item.id === 'java' && backendStatus !== 'attached') {
+      const map = {
+        starting: ['pending', '', '启动中', 'dot-idle'],
+        error: ['pending', 'err', '启动失败', 'dot-err'],
+        warn: ['pending', 'warn', '启动超时', 'dot-idle']
+      };
+      const entry = map[backendStatus] || ['pending', '', '等待后端', 'dot-idle'];
+      meta = { status: entry[0], cls: entry[1], label: entry[2], dot: entry[3] };
+    } else {
+      meta = langStatusMeta(item);
+    }
     const entry = item.entry && item.entry.label ? item.entry.label : '未找到可运行入口';
     const canRetry = item.auto && ['error', 'stopped', 'done'].includes(meta.status);
     const canStop = meta.status === 'running' || meta.status === 'starting';
@@ -158,8 +167,12 @@ function renderAutoState(snapshot) {
       hintEl.textContent = `前端目录：${frontend.root || '未识别'}。依赖未安装，点「安装依赖并启动」即可，不会修改 lockfile。`;
     } else if (backend.status === 'attached') {
       hintEl.textContent = `后端 Agent 已附加${backend.pid ? `（PID ${backend.pid}）` : ''}。触发一次页面操作或请求，就能看到 jvm-* 轨迹。`;
+    } else if (it.active && backend.status === 'starting') {
+      hintEl.textContent = `后端未运行，正在自动启动（${backend.message || 'java -jar'}）。首次启动约 20–40 秒，端口就绪后会自动打开前端页面。`;
+    } else if (backend.status === 'error') {
+      hintEl.textContent = `后端自动启动失败：${backend.message || '查看日志'}。可在下方复制命令手动启动，循迹会继续每 5 秒扫描并附加。`;
     } else if (it.active && backend.status === 'waiting') {
-      hintEl.textContent = '后端还没有启动。前端页面先不自动打开，避免代理报错；按你平时的方式启动后端即可，循迹每 5 秒扫描一次，检测到后自动附加 Agent 并打开前端。';
+      hintEl.textContent = '正在等待后端 JVM。若端口已监听会直接附加；否则循迹会用 jar / mvnw / gradlew 自动拉起后端，检测到后自动附加 Agent 并打开前端。';
     } else if (frontend.status === 'running') {
       hintEl.textContent = `前端探针已启动：${autoFrontendUrl}。页面里的请求会自动带上 trace id。`;
     } else if (runningLangs.length) {
@@ -307,7 +320,7 @@ async function refreshLogs() {
 export async function renderSetupPage(container) {
   if (logCleanup) { logCleanup(); logCleanup = null; }
   if (autoCleanup) { autoCleanup(); autoCleanup = null; }
-  setTopbar('接入向导', '打开项目后自动扫描语言成分、启动探针，并等待后端 JVM', '<button class="btn small" id="setupCheck">重新检查</button>');
+  setTopbar('接入向导', '打开项目后自动扫描语言成分、启动探针与 Java 后端，连上 Agent 后打开前端', '<button class="btn small" id="setupCheck">重新检查</button>');
   let paths = state.paths;
   if (!paths && hasBridge()) {
     try {

@@ -48,7 +48,7 @@ export async function renderSettingsPage(container) {
             </div>
           </div>
           <div class="faint small">首版只支持本机守护进程，不连接远程地址。修改端口后，已经启动的进程需要重启才能生效。</div>
-          <label class="check" style="margin-top:12px"><input type="checkbox" id="setAutoIntegrate" ${config.autoIntegrate !== false ? 'checked' : ''} /> 打开项目后自动接入：扫描语言成分，启动守护进程、带探针的 Vite 与 Node / Python / Go / Rust / C 探针，并等待后端 JVM</label>
+          <label class="check" style="margin-top:12px"><input type="checkbox" id="setAutoIntegrate" ${config.autoIntegrate !== false ? 'checked' : ''} /> 打开项目后自动接入：扫描语言成分，启动守护进程、带探针的 Vite 与 Node / Python / Go / Rust / C 探针，并自动启动 Java 后端后附加 Agent</label>
         </div>
       </section>
 

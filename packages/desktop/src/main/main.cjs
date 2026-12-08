@@ -49,6 +49,10 @@ let managedDaemon = null;
 let integration = null;
 let integrationTimer = null;
 let integrationFrontendChild = null;
+let integrationBackendChild = null;
+let backendPortValue = 8081;
+let backendPortOpen = false;
+let backendOpenPending = false;
 let pendingFrontendOpen = null;
 let integrationInstallChild = null;
 let integrationStarting = false;
@@ -865,6 +869,31 @@ function openFrontendAfterBackend() {
   }, 300);
 }
 
+async function openFrontendWhenBackendReady() {
+  if (backendOpenPending) return;
+  backendOpenPending = true;
+  const port = backendPortValue || 8081;
+  const deadline = Date.now() + 120000;
+  try {
+    while (integration && integration.active && Date.now() < deadline) {
+      if (await portListening(port)) {
+        backendPortOpen = true;
+        if (integration.backend && integration.backend.status === 'attached') {
+          setFrontendState({ message: '已启动，后端已连接' });
+        }
+        openFrontendAfterBackend();
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+    if (integration && integration.active) {
+      integrationLog(`后端端口 ${port} 在 120 秒内仍未监听；先不自动打开前端，可点「打开前端页面」。`);
+    }
+  } finally {
+    backendOpenPending = false;
+  }
+}
+
 function findFreePort(start = 5174, limit = 30) {
   return new Promise((resolve) => {
     let port = start;
@@ -1012,6 +1041,166 @@ async function detectBackendPort(backend) {
   return 8081;
 }
 
+function portListening(port, timeout = 1200) {
+  return new Promise((resolve) => {
+    const socket = net.connect({ host: '127.0.0.1', port });
+    let done = false;
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      socket.destroy();
+      resolve(value);
+    };
+    socket.setTimeout(timeout);
+    socket.once('connect', () => finish(true));
+    socket.once('timeout', () => finish(false));
+    socket.once('error', () => finish(false));
+  });
+}
+
+function backendStartPlan(backend) {
+  if (!backend) return null;
+  const isWin = process.platform === 'win32';
+  if (backend.jar && fs.existsSync(backend.jar)) {
+    return {
+      command: javaExecutable(),
+      args: ['-jar', backend.jar],
+      cwd: backend.root,
+      label: `java -jar ${path.basename(backend.jar)}`
+    };
+  }
+  if (backend.build === 'maven') {
+    const mvnw = path.join(backend.root, isWin ? 'mvnw.cmd' : 'mvnw');
+    if (fs.existsSync(mvnw)) {
+      return {
+        command: isWin ? 'cmd.exe' : mvnw,
+        args: isWin ? ['/d', '/s', '/c', `"${mvnw}" spring-boot:run`] : ['spring-boot:run'],
+        cwd: backend.root,
+        label: 'mvnw spring-boot:run'
+      };
+    }
+  }
+  if (backend.build === 'gradle') {
+    const gradlew = path.join(backend.root, isWin ? 'gradlew.bat' : 'gradlew');
+    if (fs.existsSync(gradlew)) {
+      return {
+        command: isWin ? 'cmd.exe' : gradlew,
+        args: isWin ? ['/d', '/s', '/c', `"${gradlew}" bootRun`] : ['bootRun'],
+        cwd: backend.root,
+        label: 'gradlew bootRun'
+      };
+    }
+  }
+  return null;
+}
+
+async function startBackendAuto(backend, generation) {
+  if (!integration || !integration.active || generation !== integrationGeneration) return;
+  if (!backend) return;
+  if (integrationBackendChild) return;
+  if (integration.backend && integration.backend.status === 'attached') return;
+  if (integration.backend && integration.backend.candidates && integration.backend.candidates.length) {
+    integrationLog('已发现项目内的 Java 进程，等待附加，不重复启动。');
+    setBackendState({ status: 'waiting', message: '已发现 Java 进程，等待附加…' });
+    return;
+  }
+
+  const port = backendPortValue || (await detectBackendPort(backend));
+  if (await portListening(port)) {
+    integrationLog(`后端端口 ${port} 已在监听，不重复启动；等待扫描并附加 Agent。`);
+    setBackendState({ status: 'waiting', message: `端口 ${port} 已监听，等待附加 JVM…` });
+    return;
+  }
+
+  const plan = backendStartPlan(backend);
+  if (!plan) {
+    integrationLog('未找到可自动启动的后端方式（缺可执行 jar / mvnw / gradlew），请手动启动后端。');
+    setBackendState({ status: 'waiting', message: '未找到可自动启动的后端方式，请手动启动' });
+    return;
+  }
+
+  setIntegrationStep('backend', 'running', `正在启动后端（${plan.label}）`);
+  setBackendState({ status: 'starting', message: `正在启动后端：${plan.label}` });
+  integrationLog(`后端未运行，自动启动：${plan.label}（cwd=${plan.cwd}）`);
+
+  let child;
+  try {
+    child = spawn(plan.command, plan.args, {
+      cwd: plan.cwd,
+      env: { ...process.env },
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+  } catch (err) {
+    const message = String(err && err.message ? err.message : err);
+    setBackendState({ status: 'error', message });
+    setIntegrationStep('backend', 'error', message);
+    integrationLog(`后端启动失败：${message}`);
+    return;
+  }
+
+  integrationBackendChild = child;
+  const tail = [];
+  let buffer = '';
+  let decoder = null;
+  const decodeChunk = (chunk) => {
+    if (!decoder) {
+      try {
+        decoder = new TextDecoder(process.platform === 'win32' ? 'gbk' : 'utf-8');
+      } catch {
+        decoder = null;
+      }
+    }
+    if (!decoder) return chunk.toString('utf8');
+    return decoder.decode(chunk, { stream: true });
+  };
+  const pushBackendLog = (chunk) => {
+    buffer += String(chunk);
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() || '';
+    for (const raw of lines) {
+      const line = raw.replace(/\x1b\[[0-9;]*m/g, '').trim();
+      if (!line) continue;
+      tail.push(line);
+      if (tail.length > 20) tail.shift();
+      if (/^at\s+/.test(line)) continue;
+      if (!/ERROR|WARN|Started|Tomcat|Netty|port|Exception|APPLICATION FAILED|HikariPool|Profiles|Failed to|Caused by/i.test(line)) continue;
+      integrationLog(`[backend] ${line.slice(0, 300)}`);
+    }
+  };
+  child.stdout.on('data', (buf) => pushBackendLog(decodeChunk(buf)));
+  child.stderr.on('data', (buf) => pushBackendLog(decodeChunk(buf)));
+
+  const timer = setTimeout(() => {
+    if (!integration || !integration.active || integrationBackendChild !== child) return;
+    if (integration.backend && integration.backend.status === 'attached') return;
+    setBackendState({ status: 'warn', message: '后端启动超过 120 秒仍未连上 Agent，请查看日志' });
+    setIntegrationStep('backend', 'warn', '后端启动超过 120 秒');
+    integrationLog('后端启动超过 120 秒仍未附加 Agent；可能是首次启动较慢或端口/配置有误。');
+  }, 120000);
+
+  child.on('error', (err) => {
+    clearTimeout(timer);
+    if (integrationBackendChild === child) integrationBackendChild = null;
+    const message = String(err && err.message ? err.message : err);
+    setBackendState({ status: 'error', message });
+    setIntegrationStep('backend', 'error', message);
+    integrationLog(`后端进程启动失败：${message}`);
+  });
+
+  child.on('close', (code) => {
+    clearTimeout(timer);
+    if (integrationBackendChild === child) integrationBackendChild = null;
+    if (!integration || !integration.active) return;
+    if (integration.backend && integration.backend.status === 'attached') return;
+    const last = tail.slice(-4).join(' / ');
+    setBackendState({ status: 'error', message: `后端进程退出（exit ${code}）` });
+    setIntegrationStep('backend', 'error', `后端退出 ${code}`);
+    integrationLog(`后端进程退出：code=${code}${last ? `；最后输出：${last.slice(0, 400)}` : ''}`);
+  });
+}
+
+
 function frontendHasVite(frontend) {
   if (!frontend) return false;
   if (fs.existsSync(path.join(frontend.root, 'node_modules', 'vite', 'package.json'))) return true;
@@ -1099,7 +1288,7 @@ async function startFrontendProbe(project, daemon) {
   const backendReady = () => {
     if (!backendExpected) return true;
     const state = integration && integration.backend;
-    return Boolean(state && state.status === 'attached' && state.probe);
+    return Boolean(state && state.status === 'attached' && state.probe && backendPortOpen);
   };
   const openPage = () => {
     if (pendingFrontendOpen !== openPage) return;
@@ -1108,7 +1297,7 @@ async function startFrontendProbe(project, daemon) {
     if (!backendReady()) {
       if (!heldLogged) {
         heldLogged = true;
-        integrationLog('后端还没有启动，先不自动打开前端页面；检测到后端 JVM 并连上 Agent 后会自动打开，也可以点「打开前端页面」。');
+        integrationLog('后端还没连上 Agent，先不自动打开前端页面；检测到后端 JVM 并连上 Agent、端口就绪后会自动打开，也可以点「打开前端页面」。');
       }
       return;
     }
@@ -1272,7 +1461,7 @@ async function attachBackend(candidate) {
     setBackendState({ status: 'attached', probe, message: `已连接 ${probe}` });
     setIntegrationStep('backend', 'ok', `已连接 ${probe}`);
     integrationLog(`后端探针已上线：${probe}`);
-    openFrontendAfterBackend();
+    openFrontendWhenBackendReady().catch(() => {});
   } else {
     setBackendState({
       status: 'warn',
@@ -1302,6 +1491,8 @@ async function scanBackend(force = false) {
     }));
 
     if (!candidates.length) {
+      const current = integration.backend && integration.backend.status;
+      if (current === 'starting' || current === 'error') return;
       setBackendState({ status: 'waiting', message: '等待后端 JVM…' });
       setIntegrationStep('backend', 'waiting', '等待后端 JVM');
       return;
@@ -1312,7 +1503,7 @@ async function scanBackend(force = false) {
       if (probe) {
         setBackendState({ status: 'attached', pid: attached.pid, probe, message: `已连接 ${probe}` });
         setIntegrationStep('backend', 'ok', `已连接 ${probe}`);
-        openFrontendAfterBackend();
+        openFrontendWhenBackendReady().catch(() => {});
       } else {
         setBackendState({
           status: 'warn',
@@ -1446,10 +1637,17 @@ async function stopLanguages() {
 async function stopIntegration() {
   integrationGeneration += 1;
   pendingFrontendOpen = null;
+  backendPortOpen = false;
+  backendOpenPending = false;
   await stopLanguages();
   if (integrationTimer) {
     clearInterval(integrationTimer);
     integrationTimer = null;
+  }
+  if (integrationBackendChild) {
+    const child = integrationBackendChild;
+    integrationBackendChild = null;
+    await killProcessTree(child);
   }
   if (integrationInstallChild) {
     await killProcessTree(integrationInstallChild);
@@ -1464,6 +1662,10 @@ async function stopIntegration() {
     integration.active = false;
     integration.status = 'stopped';
     if (integration.frontend) integration.frontend.status = 'stopped';
+    if (integration.backend) {
+      integration.backend.status = 'stopped';
+      integration.backend.message = '已停止接入';
+    }
     setIntegrationStep('frontend', 'skip', '已停止');
     setIntegrationStep('backend', 'skip', '已停止监听');
     integrationLog('自动接入已停止');
@@ -1543,9 +1745,20 @@ async function autoIntegrate(rootInput) {
     });
 
     if (project.backend) {
-      setIntegrationStep('backend', 'waiting', '等待后端 JVM');
-      setBackendState({ status: 'waiting', candidates: [], message: '等待后端 JVM…' });
+      backendPortValue = await detectBackendPort(project.backend);
+      backendPortOpen = await portListening(backendPortValue);
+      setIntegrationStep('backend', 'waiting', backendPortOpen ? '等待附加后端 JVM' : '准备启动后端');
+      setBackendState({
+        status: 'waiting',
+        candidates: [],
+        message: backendPortOpen ? `端口 ${backendPortValue} 已监听，等待附加 JVM…` : '后端未运行，准备自动启动'
+      });
       scheduleBackendScan();
+      setTimeout(() => {
+        startBackendAuto(project.backend, generation).catch((err) => {
+          integrationLog(`后端自动启动异常：${String(err && err.message ? err.message : err)}`);
+        });
+      }, 2500);
     } else {
       setIntegrationStep('backend', 'skip', '未识别 Java 后端');
     }
