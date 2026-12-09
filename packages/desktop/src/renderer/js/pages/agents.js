@@ -175,7 +175,152 @@ function supportHtml(config, detect) {
 }
 
 function openAgentModal(agent, config) {
-  const editing = Boolean(agent);
+  if (agent) {
+    openAgentForm(agent, config, true);
+    return;
+  }
+  openAgentDiscovery(config);
+}
+
+function openAgentDiscovery(config) {
+  const detect = state.agentDetect || {};
+  const types = (config.agentTypes || []).length
+    ? config.agentTypes
+    : [
+      { type: 'codebuddy', label: 'CodeBuddy CLI', command: 'codebuddy', description: '腾讯 CodeBuddy CLI' },
+      { type: 'doubao', label: '豆包 CLI', command: 'doubao', description: '字节豆包 CLI' }
+    ];
+  const root = document.getElementById('modalRoot');
+  if (!root) return;
+
+  const rowHtml = (item) => {
+    const info = detect[item.type] || {};
+    const installed = Boolean(info.installed);
+    return `<div class="agent-detect-row" data-agent-row="${esc(item.type)}">
+      <span class="agent-type-icon">${esc(initials(item.type))}</span>
+      <div class="agent-detect-copy">
+        <b>${esc(item.label)}</b>
+        <span>${esc(item.description || '')}</span>
+        ${installed
+          ? `<span class="agent-detect-path mono">${esc(info.path || '')}</span>`
+          : `<span class="agent-detect-path faint">${esc(item.installNote || '')}${item.installPackage ? ` · ${esc(item.installPackage)}` : ''}</span>`}
+        <pre class="agent-install-log" data-agent-log="${esc(item.type)}" hidden></pre>
+      </div>
+      <div class="agent-detect-actions">
+        <span class="badge ${installed ? 'accent' : ''}" data-agent-badge="${esc(item.type)}">${installed ? '已安装' : '未安装'}</span>
+        ${installed
+          ? `<button class="btn small primary" data-agent-add="${esc(item.type)}">添加</button>`
+          : (item.installPackage
+            ? `<button class="btn small primary" data-agent-install="${esc(item.type)}">选择目录并安装</button>`
+            : `<button class="btn small" disabled>暂不支持</button>`)}
+      </div>
+    </div>`;
+  };
+
+  root.innerHTML = `<div class="modal-backdrop" id="agentModalBackdrop">
+    <div class="modal agent-modal agent-detect-modal" role="dialog" aria-modal="true" aria-label="添加智能体">
+      <div class="modal-head">
+        <h3>添加智能体</h3>
+        <button class="btn small ghost" id="agentModalClose" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="agent-detect-intro">
+          <b>本机可添加的 Agent</b>
+          <span>已自动检测安装状态。未安装的可选择目录后一键安装，安装完会执行 --version 验证；账号仍需在对应 CLI 里登录。</span>
+        </div>
+        <div class="agent-detect-list">${types.map(rowHtml).join('')}</div>
+        <div class="agent-detect-unsupported">
+          <span>暂不可直接添加：Trae（MCP 客户端，未提供稳定的本地调用接口）、DeepSeek Harness（需单独适配 SDK/Web）。</span>
+        </div>
+        <div class="faint small" id="agentModalError" style="color:var(--danger)"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn small ghost" id="agentModalRedetect">重新检测</button>
+        <button class="btn small ghost" id="agentModalCancel">关闭</button>
+      </div>
+    </div>
+  </div>`;
+
+  const close = () => { root.innerHTML = ''; };
+  document.getElementById('agentModalClose').addEventListener('click', close);
+  document.getElementById('agentModalCancel').addEventListener('click', close);
+  document.getElementById('agentModalBackdrop').addEventListener('click', (event) => {
+    if (event.target.id === 'agentModalBackdrop') close();
+  });
+
+  document.getElementById('agentModalRedetect').addEventListener('click', async () => {
+    const btn = document.getElementById('agentModalRedetect');
+    btn.disabled = true;
+    btn.textContent = '检测中…';
+    try {
+      state.agentDetect = await bridge().detectAgents();
+      close();
+      openAgentDiscovery(config);
+    } catch (err) {
+      toast(String(err.message || err), 'err');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '重新检测';
+    }
+  });
+
+  root.querySelectorAll('[data-agent-add]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const type = button.dataset.agentAdd;
+      const item = types.find((entry) => entry.type === type) || {};
+      const info = detect[type] || {};
+      openAgentForm({
+        type,
+        name: item.label || type,
+        command: info.path || item.command || ''
+      }, config, false);
+    });
+  });
+
+  root.querySelectorAll('[data-agent-install]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      const type = button.dataset.agentInstall;
+      const item = types.find((entry) => entry.type === type) || {};
+      const prefix = await bridge().pickAgentInstallDir(type);
+      if (!prefix) return;
+      const row = root.querySelector(`[data-agent-row="${type}"]`);
+      const badge = root.querySelector(`[data-agent-badge="${type}"]`);
+      const logEl = root.querySelector(`[data-agent-log="${type}"]`);
+      const errorEl = document.getElementById('agentModalError');
+      button.disabled = true;
+      const label = button.textContent;
+      button.textContent = '安装中…';
+      if (badge) { badge.textContent = '安装中'; badge.classList.remove('accent'); }
+      if (logEl) { logEl.hidden = false; logEl.textContent = `正在安装 ${item.installPackage || type} 到 ${prefix} …`; }
+      if (errorEl) errorEl.textContent = '';
+      try {
+        const result = await bridge().installAgent({ type, prefix });
+        const installedPath = result.command || '';
+        state.agentDetect = {
+          ...(state.agentDetect || {}),
+          [type]: { installed: true, path: installedPath, candidates: [installedPath] }
+        };
+        toast(`${item.label || type} 安装成功${result.version ? `（${result.version}）` : ''}`, 'ok');
+        close();
+        openAgentForm({
+          type,
+          name: item.label || type,
+          command: installedPath || item.command || ''
+        }, config, false);
+      } catch (err) {
+        const message = String(err.message || err);
+        if (badge) { badge.textContent = '未安装'; }
+        if (logEl) { logEl.hidden = false; logEl.textContent = message; }
+        if (errorEl) errorEl.textContent = '安装失败，展开下方日志查看原因';
+        button.disabled = false;
+        button.textContent = label;
+        if (row) row.classList.add('install-error');
+      }
+    });
+  });
+}
+
+function openAgentForm(agent, config, editing) {
   const detect = state.agentDetect || {};
   const types = (config.agentTypes || []).length
     ? config.agentTypes
@@ -286,7 +431,7 @@ function openAgentModal(agent, config) {
     saveBtn.textContent = '保存中…';
     try {
       const cfg = await bridge().saveAgent({
-        id: agent ? agent.id : undefined,
+        id: editing && agent ? agent.id : undefined,
         type: selectedType,
         name,
         command,

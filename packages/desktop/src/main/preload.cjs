@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('xunji', {
   saveConfig: (patch) => ipcRenderer.invoke('config:save', patch),
 
   detectAgents: () => ipcRenderer.invoke('agents:detect'),
+  pickAgentInstallDir: (type) => ipcRenderer.invoke('agents:pick-install-dir', type),
+  installAgent: (payload) => ipcRenderer.invoke('agents:install', payload),
   saveAgent: (agent) => ipcRenderer.invoke('agents:save', agent),
   deleteAgent: (id) => ipcRenderer.invoke('agents:delete', id),
   activateAgent: (id) => ipcRenderer.invoke('agents:activate', id),

@@ -2,7 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { spawn, spawnSync } = require('child_process');
+const { spawn, spawnSync, exec } = require('child_process');
 
 const AGENT_TYPES = {
   codebuddy: {
@@ -10,14 +10,24 @@ const AGENT_TYPES = {
     command: 'codebuddy',
     accountHint: 'CodeBuddy 本机登录账号',
     quotaUrl: 'https://www.codebuddy.ai/',
-    description: '腾讯 CodeBuddy Code CLI，返回模型、token 和 credits；CLI / IDE / 插件 / WorkBuddy 共享同一账号配额。'
+    description: '腾讯 CodeBuddy Code CLI，返回模型、token 和 credits；CLI / IDE / 插件 / WorkBuddy 共享同一账号配额。',
+    install: {
+      package: '@tencent-ai/codebuddy-code',
+      bin: 'codebuddy',
+      note: '需要 Node.js 18.20+'
+    }
   },
   doubao: {
     label: '豆包 CLI',
     command: 'doubao',
     accountHint: '豆包本机登录账号',
     quotaUrl: 'https://www.doubao.com/',
-    description: '字节豆包 CLI，使用 doubao login 的登录态；额度属于豆包账号或火山方舟。'
+    description: '字节豆包 CLI，使用 doubao login 的登录态；额度属于豆包账号或火山方舟。',
+    install: {
+      package: '@bytedance/doubao-cli',
+      bin: 'doubao',
+      note: '需要 Node.js 18+'
+    }
   }
 };
 
@@ -188,6 +198,120 @@ function detectAgents() {
     trae: detectCommand('trae'),
     deepseek: detectCommand('dsh')
   };
+}
+
+function quoteArg(value) {
+  return `"${String(value).replace(/"/g, '""')}"`;
+}
+
+function findInstalledBin(prefix, bin) {
+  const candidates = [
+    path.join(prefix, `${bin}.cmd`),
+    path.join(prefix, `${bin}.ps1`),
+    path.join(prefix, bin),
+    path.join(prefix, 'bin', `${bin}.cmd`),
+    path.join(prefix, 'bin', bin),
+    path.join(prefix, 'node_modules', '.bin', `${bin}.cmd`),
+    path.join(prefix, 'node_modules', '.bin', bin)
+  ];
+  return candidates.find((item) => fs.existsSync(item)) || '';
+}
+
+function readCommandVersion(commandPath) {
+  try {
+    const result = spawnSync(quoteArg(commandPath), ['--version'], {
+      shell: true,
+      encoding: 'utf8',
+      timeout: 30000,
+      windowsHide: true
+    });
+    if (result.status === 0) {
+      const text = String(result.stdout || result.stderr || '').trim();
+      return text.split(/\r?\n/)[0].slice(0, 120);
+    }
+  } catch {
+    // 版本读取失败不影响安装结果
+  }
+  return '';
+}
+
+function installAgent(input) {
+  return new Promise((resolve, reject) => {
+    const type = String(input && input.type || '').trim();
+    const meta = typeMeta(type);
+    if (!meta || !meta.install) {
+      reject(new Error(`不支持一键安装：${type || '未知类型'}`));
+      return;
+    }
+    const prefix = String(input && input.prefix || '').trim();
+    if (!prefix) {
+      reject(new Error('请选择安装目录'));
+      return;
+    }
+    try {
+      fs.mkdirSync(prefix, { recursive: true });
+    } catch (err) {
+      reject(new Error(`无法创建安装目录：${err.message}`));
+      return;
+    }
+    const npmPaths = whichAll('npm');
+    if (!npmPaths.length) {
+      reject(new Error('未找到 npm，请先安装 Node.js 18+'));
+      return;
+    }
+    const npmCmd = npmPaths.find((item) => /npm\.cmd$/i.test(item)) || npmPaths[0];
+    const npmDir = path.dirname(npmCmd);
+    const nodeExe = path.join(npmDir, process.platform === 'win32' ? 'node.exe' : 'node');
+    const npmCli = path.join(npmDir, 'node_modules', 'npm', 'bin', 'npm-cli.js');
+    const useNode = fs.existsSync(nodeExe) && fs.existsSync(npmCli);
+    const base = useNode
+      ? [quoteArg(nodeExe), quoteArg(npmCli)]
+      : [quoteArg(npmCmd)];
+    const command = [
+      ...base,
+      'install',
+      '-g',
+      quoteArg(meta.install.package),
+      '--prefix',
+      quoteArg(prefix),
+      '--no-fund',
+      '--no-audit'
+    ].join(' ');
+
+    let finished = false;
+    const child = exec(command, {
+      cwd: prefix,
+      windowsHide: true,
+      timeout: 600000,
+      maxBuffer: 8 * 1024 * 1024
+    }, (error, stdout, stderr) => {
+      if (finished) return;
+      finished = true;
+      const log = `${String(stdout || '')}${String(stderr || '')}`.trim().slice(-8000);
+      if (error) {
+        reject(new Error(`安装失败：${error.message}${log ? `\n${log.slice(-2000)}` : ''}`));
+        return;
+      }
+      const commandPath = findInstalledBin(prefix, meta.install.bin);
+      if (!commandPath) {
+        reject(new Error(`安装命令执行完成，但没有找到 ${meta.install.bin} 可执行文件。\n${log.slice(-2000)}`));
+        return;
+      }
+      resolve({
+        ok: true,
+        type,
+        prefix,
+        command: commandPath,
+        version: readCommandVersion(commandPath),
+        log
+      });
+    });
+    child.on('error', (err) => {
+      if (finished) return;
+      finished = true;
+      reject(new Error(`安装失败：${err.message}`));
+    });
+  });
 }
 
 function cleanOutput(text) {
@@ -533,6 +657,8 @@ module.exports = {
   typeMeta,
   normalizeAgent,
   detectAgents,
+  installAgent,
+  findInstalledBin,
   resolveExecutable,
   runAgent,
   testAgent,

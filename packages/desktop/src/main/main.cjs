@@ -192,7 +192,10 @@ function publicConfig() {
       command: meta.command,
       description: meta.description,
       accountHint: meta.accountHint,
-      quotaUrl: meta.quotaUrl
+      quotaUrl: meta.quotaUrl,
+      installPackage: meta.install ? meta.install.package : '',
+      installBin: meta.install ? meta.install.bin : '',
+      installNote: meta.install ? meta.install.note : ''
     })),
     recentProjects: cfg.recentProjects,
     appVersion: app.getVersion(),
@@ -2030,6 +2033,22 @@ function registerIpc() {
   });
 
   ipcMain.handle('agents:detect', () => agentCli.detectAgents());
+  ipcMain.handle('agents:pick-install-dir', async (_event, type) => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: '选择 Agent 安装目录',
+      defaultPath: app.getPath('userData'),
+      buttonLabel: '安装到这里',
+      properties: ['openDirectory']
+    });
+    return result.canceled ? '' : (result.filePaths[0] || '');
+  });
+  ipcMain.handle('agents:install', async (_event, payload) => {
+    const type = String(payload && payload.type || '').trim();
+    if (!type) throw new Error('缺少 Agent 类型');
+    const prefix = String(payload && payload.prefix || '').trim()
+      || path.join(app.getPath('userData'), 'agents', type);
+    return agentCli.installAgent({ type, prefix });
+  });
   ipcMain.handle('agents:save', (_event, payload) => {
     const incoming = agentCli.normalizeAgent(payload);
     if (!incoming) throw new Error('请选择支持的智能体类型');
