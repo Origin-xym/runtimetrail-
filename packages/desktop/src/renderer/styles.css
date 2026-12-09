@@ -648,21 +648,25 @@ html[data-theme="light"] .code-block { color: #26394b; }
   background: var(--bg-soft); color: var(--faint); font-size: 10.5px; line-height: 1.65;
 }
 .agent-modal-note .mono { color: var(--text-soft); }
-.agent-detect-modal { width: min(760px, 100%); }
+.agent-detect-modal { width: min(820px, 100%); }
 .agent-detect-intro { display: flex; flex-direction: column; gap: 3px; margin-bottom: 10px; }
 .agent-detect-intro b { font-size: 12px; }
 .agent-detect-intro span { color: var(--faint); font-size: 10.5px; line-height: 1.6; }
-.agent-detect-list { display: grid; gap: 8px; }
+.agent-detect-list { display: grid; gap: 6px; max-height: 52vh; overflow: auto; padding-right: 2px; }
 .agent-detect-row {
-  display: flex; align-items: flex-start; gap: 11px; padding: 12px;
-  border: 1px solid var(--border); border-radius: 12px; background: var(--panel);
+  display: flex; align-items: flex-start; gap: 10px; padding: 10px 11px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--panel);
 }
 .agent-detect-row.install-error { border-color: rgba(255, 107, 107, .45); }
-.agent-detect-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.agent-detect-copy b { font-size: 12px; }
-.agent-detect-copy span { color: var(--faint); font-size: 10.5px; line-height: 1.55; }
+.agent-detect-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.agent-detect-copy b { font-size: 12px; display: flex; align-items: center; gap: 6px; }
+.agent-detect-tag {
+  padding: 1px 5px; border: 1px solid var(--border); border-radius: 5px;
+  color: var(--faint); font-size: 9px; font-weight: 500;
+}
+.agent-detect-copy span { color: var(--faint); font-size: 10.5px; line-height: 1.5; }
 .agent-detect-path { font-size: 10px; word-break: break-all; color: var(--text-soft); }
-.agent-detect-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.agent-detect-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .agent-install-log {
   margin: 6px 0 0; padding: 8px; max-height: 150px; overflow: auto;
   background: var(--bg-deep); border: 1px solid var(--border); border-radius: 8px;

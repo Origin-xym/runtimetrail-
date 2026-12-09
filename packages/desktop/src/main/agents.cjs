@@ -6,7 +6,7 @@ const { spawn, spawnSync, exec } = require('child_process');
 
 const AGENT_TYPES = {
   codebuddy: {
-    label: 'CodeBuddy CLI',
+    label: 'CodeBuddy (WorkBuddy)',
     command: 'codebuddy',
     accountHint: 'CodeBuddy 本机登录账号',
     quotaUrl: 'https://www.codebuddy.ai/',
@@ -28,6 +28,131 @@ const AGENT_TYPES = {
       bin: 'doubao',
       note: '需要 Node.js 18+'
     }
+  },
+  claude: {
+    label: 'Claude Code',
+    command: 'claude',
+    accountHint: 'Claude / Anthropic 账号',
+    quotaUrl: 'https://code.claude.com/',
+    description: 'Anthropic 官方 CLI，支持 -p 非交互问答；循迹以 plan 只读模式启动，不改文件。',
+    install: {
+      package: '@anthropic-ai/claude-code',
+      bin: 'claude',
+      note: '需要 Node.js 18+'
+    }
+  },
+  codex: {
+    label: 'Codex',
+    command: 'codex',
+    accountHint: 'OpenAI / ChatGPT 账号',
+    quotaUrl: 'https://openai.com/codex/',
+    description: 'OpenAI Codex CLI，使用 codex exec 非交互执行；循迹固定 read-only 沙箱。',
+    install: {
+      package: '@openai/codex',
+      bin: 'codex',
+      note: '需要 Node.js 18+'
+    }
+  },
+  gemini: {
+    label: 'Gemini CLI',
+    command: 'gemini',
+    accountHint: 'Google 账号',
+    quotaUrl: 'https://geminicli.com/',
+    description: 'Google Gemini CLI，-p 非交互；循迹以 plan 只读模式启动，不改文件。',
+    install: {
+      package: '@google/gemini-cli',
+      bin: 'gemini',
+      note: '需要 Node.js 20+'
+    }
+  },
+  qwen: {
+    label: 'Qwen Code',
+    command: 'qwen',
+    accountHint: 'Qwen / 阿里云账号',
+    quotaUrl: 'https://qwenlm.github.io/qwen-code-docs/',
+    description: 'Qwen Code CLI，-p 非交互；循迹以 plan 只读模式启动，不改文件。',
+    install: {
+      package: '@qwen-code/qwen-code',
+      bin: 'qwen',
+      note: '需要 Node.js 20+'
+    }
+  },
+  copilot: {
+    label: 'GitHub Copilot',
+    command: 'copilot',
+    accountHint: 'GitHub Copilot 账号',
+    quotaUrl: 'https://github.com/features/copilot',
+    description: 'GitHub Copilot CLI，copilot -p 非交互；循迹禁用提问并使用静默输出。',
+    install: {
+      package: '@github/copilot',
+      bin: 'copilot',
+      note: '需要 Node.js 22+，且账号有 Copilot 订阅'
+    }
+  },
+  opencode: {
+    label: 'OpenCode',
+    command: 'opencode',
+    accountHint: 'OpenCode 登录账号',
+    quotaUrl: 'https://opencode.ai',
+    description: 'OpenCode CLI，使用 opencode run 非交互问答；通过 opencode auth login 配置模型。',
+    install: {
+      package: 'opencode-ai',
+      bin: 'opencode',
+      note: '需要 Node.js 18+'
+    }
+  }
+};
+
+// 只检测、暂不支持问答的 runtime；用于像 Runtime 市场一样完整展示本机安装情况。
+const AGENT_RUNTIMES = {
+  codebuddy: { supported: true },
+  doubao: { supported: true },
+  claude: { supported: true },
+  codex: { supported: true },
+  gemini: { supported: true },
+  qwen: { supported: true },
+  copilot: { supported: true },
+  opencode: { supported: true, homepage: 'https://opencode.ai' },
+  trae: {
+    label: 'TRAE',
+    command: 'trae',
+    description: 'TRAE 是 MCP 客户端形态，未提供稳定的本地问答调用接口。',
+    homepage: 'https://www.trae.ai'
+  },
+  qoder: {
+    label: 'Qoder',
+    command: 'qoder',
+    description: 'Qoder CLI，问答调用参数尚未适配。',
+    homepage: 'https://qoder.com'
+  },
+  hermes: {
+    label: 'Hermes',
+    command: 'hermes',
+    description: 'Hermes 运行时，问答调用参数尚未适配。'
+  },
+  cursor: {
+    label: 'Cursor Agent',
+    command: 'cursor-agent',
+    description: 'Cursor Agent CLI，问答调用参数尚未适配。',
+    homepage: 'https://cursor.com/cli'
+  },
+  amp: {
+    label: 'Amp',
+    command: 'amp',
+    description: 'Sourcegraph Amp CLI，问答调用参数尚未适配。',
+    homepage: 'https://ampcode.com'
+  },
+  droid: {
+    label: 'Droid',
+    command: 'droid',
+    description: 'Factory Droid CLI，问答调用参数尚未适配。',
+    homepage: 'https://factory.ai'
+  },
+  kiro: {
+    label: 'Kiro',
+    command: 'kiro',
+    description: 'Kiro CLI，问答调用参数尚未适配。',
+    homepage: 'https://kiro.dev'
   }
 };
 
@@ -181,9 +306,37 @@ function resolveExecutable(command) {
   return { command: candidate, argsPrefix: [], env: {} };
 }
 
-function detectCommand(command) {
+function verifyCommand(chosen) {
+  if (!chosen || /\.(cmd|bat|ps1)$/i.test(chosen)) return { ok: true, output: '' };
+  try {
+    const result = spawnSync(chosen, ['--version'], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 4000
+    });
+    const output = `${result.stdout || ''}${result.stderr || ''}`.trim();
+    if (result.error || result.status !== 0) return { ok: false, output };
+    if (/was not found|not recognized|command not found/i.test(output)) return { ok: false, output };
+    return { ok: true, output };
+  } catch (err) {
+    return { ok: false, output: String(err.message || err) };
+  }
+}
+
+function detectCommand(command, options = {}) {
   const paths = whichAll(command);
   const chosen = preferCommand(paths);
+  if (chosen && options.verify) {
+    const checked = verifyCommand(chosen);
+    if (!checked.ok) {
+      return {
+        installed: false,
+        path: '',
+        candidates: paths,
+        note: checked.output ? checked.output.split('\n')[0].slice(0, 120) : '命令不可用'
+      };
+    }
+  }
   return {
     installed: Boolean(chosen),
     path: chosen || '',
@@ -191,13 +344,30 @@ function detectCommand(command) {
   };
 }
 
-function detectAgents() {
+function runtimeMeta(type) {
+  const base = AGENT_TYPES[type] || null;
+  const extra = AGENT_RUNTIMES[type] || null;
+  if (!base && !extra) return null;
   return {
-    codebuddy: detectCommand('codebuddy'),
-    doubao: detectCommand('doubao'),
-    trae: detectCommand('trae'),
-    deepseek: detectCommand('dsh')
+    type,
+    label: (base && base.label) || (extra && extra.label) || type,
+    command: (base && base.command) || (extra && extra.command) || type,
+    description: (base && base.description) || (extra && extra.description) || '',
+    supported: Boolean(base),
+    install: (base && base.install) || null,
+    homepage: (extra && extra.homepage) || (base && base.quotaUrl) || '',
+    verify: type === 'copilot'
   };
+}
+
+function detectAgents() {
+  const result = {};
+  for (const type of Object.keys(AGENT_RUNTIMES)) {
+    const meta = runtimeMeta(type);
+    if (!meta) continue;
+    result[type] = detectCommand(meta.command, { verify: Boolean(meta.verify) });
+  }
+  return result;
 }
 
 function quoteArg(value) {
@@ -452,6 +622,33 @@ function agentArgs(agent, prompt, cwd) {
     args.push('-p', input);
     return args;
   }
+  if (type === 'claude') {
+    // plan 只读模式：需要授权才能改文件或执行工具，非交互模式下会被拒绝。
+    const args = ['-p', prompt, '--permission-mode', 'plan', '--output-format', 'text'];
+    if (agent.model) args.splice(0, 0, '--model', agent.model);
+    return args;
+  }
+  if (type === 'codex') {
+    const args = ['exec', '--sandbox', 'read-only', '--skip-git-repo-check', '--ephemeral', '--cd', cwd];
+    if (agent.model) args.push('--model', agent.model);
+    args.push(prompt);
+    return args;
+  }
+  if (type === 'gemini' || type === 'qwen') {
+    const args = ['--approval-mode', 'plan', '-p', prompt, '--output-format', 'text'];
+    if (agent.model) args.splice(0, 0, '--model', agent.model);
+    return args;
+  }
+  if (type === 'copilot') {
+    const args = ['-p', prompt, '--no-ask-user', '-s'];
+    if (agent.model) args.push('--model', agent.model);
+    return args;
+  }
+  if (type === 'opencode') {
+    const args = ['run', prompt];
+    if (agent.model) args.push('--model', agent.model);
+    return args;
+  }
   throw new Error(`不支持的智能体类型：${type}`);
 }
 
@@ -653,8 +850,10 @@ function buildPrompt({ system, context, messages }) {
 
 module.exports = {
   AGENT_TYPES,
+  AGENT_RUNTIMES,
   SUPPORTED_TYPES,
   typeMeta,
+  runtimeMeta,
   normalizeAgent,
   detectAgents,
   installAgent,

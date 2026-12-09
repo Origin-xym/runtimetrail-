@@ -8,9 +8,12 @@ function typeMeta(config, type) {
 }
 
 function initials(type) {
-  if (type === 'codebuddy') return 'CB';
-  if (type === 'doubao') return '豆';
-  return 'AI';
+  const map = {
+    codebuddy: 'CB', doubao: '豆', claude: 'CL', codex: 'CX', gemini: 'GM', qwen: 'QW',
+    copilot: 'GH', opencode: 'OC', trae: 'TR', qoder: 'QD', hermes: 'HM',
+    cursor: 'CU', amp: 'AP', droid: 'DR', kiro: 'KI'
+  };
+  return map[type] || 'AI';
 }
 
 function statusInfo(runtime) {
@@ -137,39 +140,24 @@ function emptyHtml() {
 }
 
 function supportHtml(config, detect) {
-  const codebuddy = detect && detect.codebuddy;
-  const doubao = detect && detect.doubao;
+  const runtimes = config.agentRuntimes || config.agentTypes || [];
+  const supported = runtimes.filter((item) => item.supported !== false);
+  const detectOnly = runtimes.filter((item) => item.supported === false);
   return `<section class="panel agents-support">
-    <div class="panel-head"><h2>支持范围</h2><span class="faint small">先接能稳定调用的 CLI，不猜桌面窗口</span></div>
+    <div class="panel-head"><h2>支持范围</h2><span class="faint small">已适配问答的 CLI；其他 Runtime 只做检测</span></div>
     <div class="panel-body">
       <div class="support-grid">
-        <div class="support-item">
-          <b>CodeBuddy CLI</b>
-          <span class="badge ${codebuddy && codebuddy.installed ? 'accent' : ''}">${codebuddy && codebuddy.installed ? '已检测到' : '未检测到'}</span>
-          <p>推荐。支持 stream-json，能返回模型、token、credits 和单次费用；CLI / IDE / 插件 / WorkBuddy 共享账号配额。</p>
-        </div>
-        <div class="support-item">
-          <b>豆包 CLI</b>
-          <span class="badge ${doubao && doubao.installed ? 'accent' : ''}">${doubao && doubao.installed ? '已检测到' : '未检测到'}</span>
-          <p>需要先安装 <span class="mono">@bytedance/doubao-cli</span> 并执行 <span class="mono">doubao login</span>。额度在豆包账号侧确认。</p>
-        </div>
-        <div class="support-item muted">
-          <b>WorkBuddy</b>
-          <span class="badge">共用 CodeBuddy 引擎</span>
-          <p>WorkBuddy 桌面端没有独立的外部 Agent 命令，内置 CLI 同样是 <span class="mono">@genie/agent-cli</span>（CodeBuddy）。接入 CodeBuddy CLI 即可复用登录；额度在 WorkBuddy 个人中心 / Usage 查看。</p>
-        </div>
-        <div class="support-item muted">
-          <b>Trae</b>
-          <span class="badge">暂不直接调用</span>
-          <p>Trae 更像 MCP 客户端，没有稳定的“外部程序调用本地 Agent”接口。反向接法是让 Trae 调循迹的 MCP Server。</p>
-        </div>
-        <div class="support-item muted">
-          <b>DeepSeek Harness</b>
-          <span class="badge">需单独适配</span>
-          <p>Harness 是 Agent 运行时，不是统一模型 API；额度取决于它配置的模型 Provider，后续单独做 SDK/Web 适配。</p>
-        </div>
+        ${supported.map((item) => {
+          const info = detect && detect[item.type];
+          return `<div class="support-item">
+            <b>${esc(item.label)}</b>
+            <span class="badge ${info && info.installed ? 'accent' : ''}">${info && info.installed ? '已检测到' : '未检测到'}</span>
+            <p>${esc(item.description || '')}${item.installPackage ? ` 安装包 <span class="mono">${esc(item.installPackage)}</span>。` : ''}</p>
+          </div>`;
+        }).join('')}
       </div>
-      <div class="faint small" style="margin-top:12px;line-height:1.7">账号与额度不会被循迹“猜”出来：智能体卡片只显示 CLI 返回的模型和本次用量，剩余余额请点各产品的账号页确认。</div>
+      ${detectOnly.length ? `<div class="faint small" style="margin-top:12px;line-height:1.7">仅检测安装状态、暂不提供问答调用：${detectOnly.map((item) => esc(item.label)).join('、')}。</div>` : ''}
+      <div class="faint small" style="margin-top:8px;line-height:1.7">账号与额度不会被循迹“猜”出来：智能体卡片只显示 CLI 返回的模型和本次用量，剩余余额请点各产品的账号页确认。</div>
     </div>
   </section>`;
 }
@@ -184,22 +172,26 @@ function openAgentModal(agent, config) {
 
 function openAgentDiscovery(config) {
   const detect = state.agentDetect || {};
-  const types = (config.agentTypes || []).length
-    ? config.agentTypes
-    : [
-      { type: 'codebuddy', label: 'CodeBuddy CLI', command: 'codebuddy', description: '腾讯 CodeBuddy CLI' },
-      { type: 'doubao', label: '豆包 CLI', command: 'doubao', description: '字节豆包 CLI' }
-    ];
+  const types = (config.agentRuntimes || []).length
+    ? config.agentRuntimes
+    : ((config.agentTypes || []).length
+      ? config.agentTypes.map((item) => ({ ...item, supported: true }))
+      : [
+        { type: 'codebuddy', label: 'CodeBuddy (WorkBuddy)', command: 'codebuddy', description: '腾讯 CodeBuddy CLI', supported: true },
+        { type: 'doubao', label: '豆包 CLI', command: 'doubao', description: '字节豆包 CLI', supported: true }
+      ]);
   const root = document.getElementById('modalRoot');
   if (!root) return;
 
   const rowHtml = (item) => {
     const info = detect[item.type] || {};
     const installed = Boolean(info.installed);
+    const supported = item.supported !== false;
+    const badgeText = installed ? (supported ? '可用' : '已安装 · 仅检测') : '未检测到';
     return `<div class="agent-detect-row" data-agent-row="${esc(item.type)}">
       <span class="agent-type-icon">${esc(initials(item.type))}</span>
       <div class="agent-detect-copy">
-        <b>${esc(item.label)}</b>
+        <b>${esc(item.label)}${supported ? '' : ' <span class="agent-detect-tag">仅检测</span>'}</b>
         <span>${esc(item.description || '')}</span>
         ${installed
           ? `<span class="agent-detect-path mono">${esc(info.path || '')}</span>`
@@ -207,12 +199,14 @@ function openAgentDiscovery(config) {
         <pre class="agent-install-log" data-agent-log="${esc(item.type)}" hidden></pre>
       </div>
       <div class="agent-detect-actions">
-        <span class="badge ${installed ? 'accent' : ''}" data-agent-badge="${esc(item.type)}">${installed ? '已安装' : '未安装'}</span>
-        ${installed
+        <span class="badge ${installed ? 'accent' : ''}" data-agent-badge="${esc(item.type)}">${badgeText}</span>
+        ${installed && supported
           ? `<button class="btn small primary" data-agent-add="${esc(item.type)}">添加</button>`
-          : (item.installPackage
+          : (supported && item.installPackage
             ? `<button class="btn small primary" data-agent-install="${esc(item.type)}">选择目录并安装</button>`
-            : `<button class="btn small" disabled>暂不支持</button>`)}
+            : (item.homepage
+              ? `<button class="btn small ghost" data-agent-open="${esc(item.homepage)}">查看官网</button>`
+              : `<button class="btn small" disabled>暂不可用</button>`))}
       </div>
     </div>`;
   };
@@ -225,12 +219,12 @@ function openAgentDiscovery(config) {
       </div>
       <div class="modal-body">
         <div class="agent-detect-intro">
-          <b>本机可添加的 Agent</b>
-          <span>已自动检测安装状态。未安装的可选择目录后一键安装，安装完会执行 --version 验证；账号仍需在对应 CLI 里登录。</span>
+          <b>全部 Agent Runtime（${types.length} 个）</b>
+          <span>已自动检测安装状态。前 ${types.filter((item) => item.supported !== false).length} 个已适配问答，未安装可选择目录一键安装并执行 --version 验证；带“仅检测”的只展示安装状态与官网入口。</span>
         </div>
         <div class="agent-detect-list">${types.map(rowHtml).join('')}</div>
         <div class="agent-detect-unsupported">
-          <span>暂不可直接添加：Trae（MCP 客户端，未提供稳定的本地调用接口）、DeepSeek Harness（需单独适配 SDK/Web）。</span>
+          <span>仅检测项不会出现在“添加 Agent”表单里，也不参与问答调用；需要先在对应 CLI 中完成登录。</span>
         </div>
         <div class="faint small" id="agentModalError" style="color:var(--danger)"></div>
       </div>
@@ -316,6 +310,16 @@ function openAgentDiscovery(config) {
         button.textContent = label;
         if (row) row.classList.add('install-error');
       }
+    });
+  });
+
+  root.querySelectorAll('[data-agent-open]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const url = button.dataset.agentOpen;
+      if (!url) return;
+      Promise.resolve(bridge().openExternal(url)).catch((err) => {
+        toast(String(err.message || err), 'err');
+      });
     });
   });
 }

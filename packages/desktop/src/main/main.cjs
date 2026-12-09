@@ -197,6 +197,20 @@ function publicConfig() {
       installBin: meta.install ? meta.install.bin : '',
       installNote: meta.install ? meta.install.note : ''
     })),
+    agentRuntimes: Object.keys(agentCli.AGENT_RUNTIMES).map((type) => {
+      const meta = agentCli.runtimeMeta(type);
+      return {
+        type,
+        label: meta.label,
+        command: meta.command,
+        description: meta.description,
+        supported: meta.supported,
+        homepage: meta.homepage,
+        installPackage: meta.install ? meta.install.package : '',
+        installBin: meta.install ? meta.install.bin : '',
+        installNote: meta.install ? meta.install.note : ''
+      };
+    }),
     recentProjects: cfg.recentProjects,
     appVersion: app.getVersion(),
     platform: process.platform,
@@ -2032,7 +2046,19 @@ function registerIpc() {
     return publicConfig();
   });
 
-  ipcMain.handle('agents:detect', () => agentCli.detectAgents());
+  ipcMain.handle('agents:detect', () => {
+    const detected = agentCli.detectAgents();
+    const cfg = loadConfig();
+    // 保存过的 Agent 可能装在自定义目录（不在 PATH），用其命令路径补齐检测结果。
+    for (const agent of (cfg.agents || [])) {
+      const type = String(agent.type || '');
+      if (!type || !detected[type] || detected[type].installed) continue;
+      const command = String(agent.command || '').trim();
+      if (!command || !/[\\/]/.test(command) || !fs.existsSync(command)) continue;
+      detected[type] = { ...detected[type], installed: true, path: command, saved: true };
+    }
+    return detected;
+  });
   ipcMain.handle('agents:pick-install-dir', async (_event, type) => {
     const result = await dialog.showOpenDialog(mainWindow, {
       title: '选择 Agent 安装目录',

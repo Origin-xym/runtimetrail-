@@ -277,7 +277,7 @@ runtimetrail/
 - 桌面端自动启动 Java 后端只支持可执行 jar、Maven wrapper、Gradle wrapper；不启动 Redis / 数据库等外部依赖，也不会执行项目自带的 `start.ps1`（避免与客户端 Vite 冲突）。
 - VS Code 插件的 TreeView 已在 1.149.0 真机验证轨迹列表、逐层展开、点击跳源码和状态栏；`vscode.lm` 模型讲解取决于本机模型，未做专门质量评测。
 
-细节见 [`docs/接入指南.md`](docs/接入指南.md)、[`docs/开发进度.md`](docs/开发进度.md) 和 [`docs/版本档案-0.3.11.md`](docs/版本档案-0.3.11.md)。
+细节见 [`docs/接入指南.md`](docs/接入指南.md)、[`docs/开发进度.md`](docs/开发进度.md) 和 [`docs/版本档案-0.3.12.md`](docs/版本档案-0.3.12.md)。
 
 ## 参与贡献
 
