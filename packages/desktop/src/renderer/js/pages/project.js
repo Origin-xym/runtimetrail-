@@ -82,7 +82,7 @@ function numberedExcerpt(content, targetLine, maxLines = 320) {
   return { text: body, from: start + 1, to: start + slice.length, total: lines.length };
 }
 
-function buildContext(selection = '', selectionMeta = null) {
+function buildContext(selection = '', selectionMeta = null, question = '') {
   const p = state.project;
   if (!p) return '';
   const pieces = [];
@@ -93,15 +93,30 @@ function buildContext(selection = '', selectionMeta = null) {
   if (p.entryPoints && p.entryPoints.length) {
     pieces.push(`入口候选：\n${p.entryPoints.map((e) => `- ${e.rel}（${e.label}）`).join('\n')}`);
   }
+
   const files = [];
   for (const node of state.tree || []) flatten(node, files, 500);
-  if (files.length) pieces.push(`文件树（最多 500 个）：\n${files.join('\n')}`);
+  const wantsTree = /(文件树|目录结构|项目结构|整体结构|架构|分层|模块|入口|从哪.*读|从入口|阅读路线|主流程|调用链)/.test(question);
+  if (wantsTree && files.length) {
+    pieces.push(`文件树（最多 300 个）：\n${files.slice(0, 300).join('\n')}`);
+  } else {
+    const top = (state.tree || []).map((node) => `${node.rel}${node.type === 'dir' ? '/' : ''}`).slice(0, 30);
+    if (top.length) pieces.push(`顶层目录/文件：\n${top.join('\n')}`);
+    const keyFiles = files.filter((rel) => /(^|[\\/])(package\.json|pom\.xml|build\.gradle(?:\.kts)?|settings\.gradle(?:\.kts)?|Cargo\.toml|go\.mod|pyproject\.toml|requirements\.txt|README\.md|vite\.config\.(?:js|ts)|tsconfig\.json|docker-compose\.yml)$/i.test(rel)).slice(0, 40);
+    if (keyFiles.length) pieces.push(`关键工程文件：\n${keyFiles.join('\n')}`);
+  }
+
   if (state.currentFile) {
     const f = state.currentFile;
-    const excerpt = numberedExcerpt(f.content, state.currentLine, 300);
-    pieces.push(`当前打开文件：${f.rel}（共 ${excerpt.total} 行，以下为第 ${excerpt.from}-${excerpt.to} 行）`);
-    pieces.push('```\n' + excerpt.text + '\n```');
-    if (state.currentLine) pieces.push(`当前光标/选中行：${f.rel}:${state.currentLine}`);
+    const wantsFile = Boolean(selection) || /(这个文件|当前文件|这段|这行|这里|该文件|此文件|代码|函数|方法|类|实现|逻辑|bug|报错|异常|接口|调用)/.test(question);
+    if (wantsFile) {
+      const excerpt = numberedExcerpt(f.content, state.currentLine, 300);
+      pieces.push(`当前打开文件：${f.rel}（共 ${excerpt.total} 行，以下为第 ${excerpt.from}-${excerpt.to} 行）`);
+      pieces.push('```\n' + excerpt.text + '\n```');
+      if (state.currentLine) pieces.push(`当前光标/选中行：${f.rel}:${state.currentLine}`);
+    } else {
+      pieces.push(`当前打开文件（未附带全文，只有路径）：${f.rel}${state.currentLine ? `:${state.currentLine}` : ''}`);
+    }
     if (selection) {
       const where = selectionMeta && selectionMeta.rel
         ? `（${selectionMeta.rel}:${selectionMeta.from}-${selectionMeta.to}）`
@@ -119,6 +134,19 @@ function buildContext(selection = '', selectionMeta = null) {
   }
   pieces.push('注意：以上是静态文件内容；如果提到运行行为，请标明是否有轨迹证据。');
   return pieces.join('\n\n');
+}
+
+function recentChatMessages(messages, maxMessages = 8, maxChars = 8000) {
+  const kept = [];
+  let chars = 0;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const item = messages[i];
+    const content = String(item && item.content || '');
+    if (kept.length && (kept.length >= maxMessages || chars + content.length > maxChars)) break;
+    kept.unshift({ role: item.role, content });
+    chars += content.length;
+  }
+  return kept;
 }
 
 function setBusyUi() {
@@ -176,6 +204,17 @@ function updateStreamingBubble(message) {
   if (scroll) scroll.scrollTop = scroll.scrollHeight;
 }
 
+function updateWaitingBubble(seconds) {
+  const nodes = document.querySelectorAll('.ai-msg.assistant');
+  const node = nodes[nodes.length - 1];
+  if (!node) return;
+  const bubble = node.querySelector('.ai-bubble');
+  if (!bubble) return;
+  bubble.innerHTML = `<span class="ai-waiting">正在生成回答 · 已等待 ${seconds}s</span>`;
+  const scroll = document.getElementById('aiMessages');
+  if (scroll) scroll.scrollTop = scroll.scrollHeight;
+}
+
 function renderMessages() {
   const box = document.getElementById('aiMessages');
   if (!box) return;
@@ -228,21 +267,37 @@ async function sendMessage(text, options = {}) {
   if (input) input.value = '';
   renderMessages();
   setBusyUi();
+  const waitingStarted = Date.now();
+  let waitingTimer = setInterval(() => {
+    const last = chat[chat.length - 1];
+    if (last && last.streaming && !last.content) {
+      updateWaitingBubble(Math.floor((Date.now() - waitingStarted) / 1000));
+    }
+  }, 1000);
+  const stopWaiting = () => {
+    if (waitingTimer) {
+      clearInterval(waitingTimer);
+      waitingTimer = null;
+    }
+  };
+  updateWaitingBubble(0);
   try {
-    const apiMessages = chat
-      .filter((m) => !m.streaming)
-      .map((m) => ({ role: m.role, content: m.content }));
+    const apiMessages = recentChatMessages(
+      chat.filter((m) => !m.streaming).map((m) => ({ role: m.role, content: m.content }))
+    );
     await askAi({
       messages: apiMessages,
-      context: buildContext(selection, selectionMeta),
+      context: buildContext(selection, selectionMeta, question),
       cwd: state.project.root,
       onStart: () => { setBusyUi(); },
       onChunk: (delta) => {
         const last = chat[chat.length - 1];
+        if (!last.content) stopWaiting();
         last.content += delta;
         updateStreamingBubble(last);
       },
       onDone: (full) => {
+        stopWaiting();
         const last = chat[chat.length - 1];
         last.streaming = false;
         if (full && !last.content) last.content = full;
@@ -252,6 +307,7 @@ async function sendMessage(text, options = {}) {
         setBusyUi();
       },
       onError: (error) => {
+        stopWaiting();
         const last = chat[chat.length - 1];
         last.streaming = false;
         last.error = error;
@@ -262,6 +318,7 @@ async function sendMessage(text, options = {}) {
         toast(`模型请求失败：${error}`, 'err', 6000);
       },
       onAbort: () => {
+        stopWaiting();
         const last = chat[chat.length - 1];
         last.streaming = false;
         last.content += '\n\n（已停止生成）';
@@ -271,6 +328,7 @@ async function sendMessage(text, options = {}) {
       }
     });
   } catch (err) {
+    stopWaiting();
     const last = chat[chat.length - 1];
     if (last && last.streaming) {
       last.streaming = false;

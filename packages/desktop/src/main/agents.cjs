@@ -598,6 +598,70 @@ function createCodeBuddyParser(onChunk) {
   return { consumeLine, finish };
 }
 
+function createDoubaoParser(onChunk) {
+  let text = '';
+  let assistantText = '';
+  let resultText = '';
+  let usage = null;
+  let sessionId = '';
+  let errorMessage = '';
+  let sawJson = false;
+
+  function addText(piece) {
+    const value = String(piece || '');
+    if (!value) return;
+    text += value;
+    if (onChunk) onChunk(value);
+  }
+
+  function consumeLine(rawLine) {
+    const line = String(rawLine || '').trim();
+    if (!line) return;
+    let event;
+    try {
+      event = JSON.parse(line);
+    } catch {
+      return;
+    }
+    sawJson = true;
+    if (!event || typeof event !== 'object') return;
+    if (event.session_id) sessionId = event.session_id;
+    if (event.type === 'stream_event') {
+      const streamEvent = event.event || {};
+      if (streamEvent.type === 'content_block_delta') {
+        const delta = streamEvent.delta || {};
+        if (delta.type === 'text_delta') addText(delta.text);
+      }
+      return;
+    }
+    if (event.type === 'assistant') {
+      const content = event.message && Array.isArray(event.message.content) ? event.message.content : [];
+      const joined = content.filter((item) => item && item.type === 'text').map((item) => item.text).join('');
+      if (joined) assistantText = joined;
+      return;
+    }
+    if (event.type === 'result') {
+      if (event.is_error) {
+        const errors = Array.isArray(event.errors) ? event.errors.join('；') : '';
+        errorMessage = errors || '豆包 CLI 返回错误';
+      }
+      const result = event.result;
+      if (result && result.type === 'text') resultText = String(result.content || '');
+      else if (typeof result === 'string') resultText = result;
+      if (event.usage) usage = normalizeUsage(event.usage, { total_cost_usd: event.total_cost_usd }) || usage;
+    }
+  }
+
+  function finish(plainText = '') {
+    if (!text && assistantText) addText(assistantText);
+    if (!text && resultText) addText(resultText);
+    if (!text && plainText) addText(cleanOutput(plainText));
+    return { text: text.trim(), usage, model: '', sessionId, sawJson, error: errorMessage };
+  }
+
+  return { consumeLine, finish };
+}
+
 function agentArgs(agent, prompt, cwd) {
   const type = agent.type;
   if (type === 'codebuddy') {
@@ -617,7 +681,7 @@ function agentArgs(agent, prompt, cwd) {
     }
     // ask_always 让豆包在编辑文件、访问互联网等操作前请求授权；
     // 非交互模式没有可用的授权 TTY 时，这类操作会被拒绝而不是静默执行。
-    const args = ['-C', cwd, '--permission-mode', 'ask_always'];
+    const args = ['-C', cwd, '--permission-mode', 'ask_always', '--effort', 'low', '--output-format', 'stream-json'];
     if (agent.model) args.push('--model', agent.model);
     args.push('-p', input);
     return args;
@@ -691,7 +755,9 @@ function runAgent(agent, options = {}) {
     let stdoutBuffer = '';
     let timer = null;
     let aborted = false;
-    const parser = agent.type === 'codebuddy' ? createCodeBuddyParser(onChunk) : null;
+    const parser = agent.type === 'codebuddy'
+      ? createCodeBuddyParser(onChunk)
+      : (agent.type === 'doubao' ? createDoubaoParser(onChunk) : null);
 
     const finish = (fn, value) => {
       if (settled) return;
@@ -764,6 +830,10 @@ function runAgent(agent, options = {}) {
         const parsed = parser.finish(stdout);
         if (aborted || (signal && signal.aborted)) {
           finish(reject, Object.assign(new Error('已停止生成'), { aborted: true }));
+          return;
+        }
+        if (parsed.error && !parsed.text) {
+          finish(reject, new Error(parsed.error));
           return;
         }
         if (code !== 0 && !parsed.text) {
