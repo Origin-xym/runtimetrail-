@@ -447,7 +447,7 @@ export async function renderAgentsPage(container) {
     </div>
   </div>`;
 
-  const addTop = container.querySelector('[data-page-action="add"]');
+  const addTop = document.querySelector('#topbarActions [data-page-action="add"]');
   if (addTop) addTop.addEventListener('click', () => openAgentModal(null, config));
   bindActions(container, config);
   return () => {
