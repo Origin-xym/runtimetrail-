@@ -127,7 +127,9 @@ function detailHtml() {
       <div class="detail-ai faint small" style="line-height:1.7">点击左侧树中的一个节点，可以看它的参数、SQL 和源码位置，也可以让 AI 结合静态代码解释它。</div>
     </div>`;
   }
-  const fileRel = node.file ? String(node.file).replace(/\\/g, '/') : '';
+  const fileAbs = node.file ? String(node.file).replace(/\\/g, '/') : '';
+  const rootAbs = (state.project && state.project.root ? String(state.project.root) : '').replace(/\\/g, '/').replace(/\/$/, '');
+  const fileRel = rootAbs && fileAbs.startsWith(rootAbs + '/') ? fileAbs.slice(rootAbs.length + 1) : fileAbs;
   const meta = node.meta && Object.keys(node.meta).length ? metaText(node.meta) : '';
   return `<div class="detail-section">
     <div class="detail-title">${esc(node.title)}</div>
@@ -139,7 +141,7 @@ function detailHtml() {
       <dt>错误</dt><dd style="${node.errorCount ? 'color:var(--danger)' : ''}">${node.errorCount || 0}</dd>
       ${node.statusCode ? `<dt>状态码</dt><dd>${node.statusCode}</dd>` : ''}
       ${node.symbol ? `<dt>符号</dt><dd class="mono">${esc(node.symbol)}</dd>` : ''}
-      ${fileRel ? `<dt>源码</dt><dd class="mono">${esc(fileRel)}${node.line ? `:${node.line}` : ''}</dd>` : ''}
+      ${fileRel ? `<dt>源码</dt><dd class="mono" title="${esc(fileAbs)}">${esc(fileRel)}${node.line ? `:${node.line}${node.endLine && node.endLine > node.line ? `–${node.endLine}` : ''}` : ''}</dd>` : ''}
     </dl>
     ${fileRel ? `<div class="detail-actions">
       <button class="btn small" id="traceOpenSource">打开源码</button>
@@ -160,7 +162,7 @@ function tracePrompt() {
   const detail = state.traceDetail;
   const node = state.selectedNode;
   if (!detail || !node) return '';
-  const file = node.file ? `，源码位置 ${String(node.file).replace(/\\/g, '/')}${node.line ? `:${node.line}` : ''}` : '，没有命中静态源码位置';
+  const file = node.file ? `，源码位置 ${String(node.file).replace(/\\/g, '/')}${node.line ? `:${node.line}` : ''}${node.endLine && node.endLine > node.line ? `–${node.endLine}` : ''}` : '，没有命中静态源码位置';
   return `请解释这条运行轨迹里的节点「${node.title}」（类型 ${nodeTypeLabel(node.type)}，耗时 ${formatMs((node.durUsTotal || node.durUs || 0) / 1000)}，执行 ${node.count || 1} 次）${file}。\n\n请结合我当前打开的项目代码，说明：1）它对应哪段静态代码；2）为什么会在这次操作里被调用；3）如果它是 SQL，参数和查询条件意味着什么；4）有哪些点需要我实际验证。明确区分轨迹证据和静态推断。\n\n轨迹：${detail.summary.title}（${detail.summary.id}）`;
 }
 
@@ -199,7 +201,7 @@ function bindDetailActions() {
     openBtn.addEventListener('click', async () => {
       if (!state.project) return toast('请先在「项目阅读」打开源码所在项目', 'warn');
       if (!state.selectedNode || !state.selectedNode.file) return;
-      await openFile(state.selectedNode.file, state.selectedNode.line || 1);
+      await openFile(state.selectedNode.file, state.selectedNode.line || 1, { endLine: state.selectedNode.endLine || 0 });
     });
   }
   const askBtn = document.getElementById('traceAskAi');

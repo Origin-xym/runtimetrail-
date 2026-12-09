@@ -167,7 +167,7 @@ class StepItem extends vscode.TreeItem {
     md.appendMarkdown(`**${node.title.replace(/[*_`]/g, '')}**\n\n`);
     md.appendText(`类型：${TYPE_LABEL[node.type] || node.type}\n`);
     if (node.symbol) md.appendText(`符号：${node.symbol}\n`);
-    if (node.file) md.appendText(`位置：${node.file}:${node.line || 1}\n`);
+    if (node.file) md.appendText(`位置：${node.file}:${node.line || 1}${node.endLine && node.endLine > (node.line || 1) ? `–${node.endLine}` : ''}\n`);
     const sourceNote = (node.meta as Record<string, unknown> | undefined)?.sourceNote;
     if (typeof sourceNote === 'string' && sourceNote) md.appendText(`说明：${sourceNote}\n`);
     if (node.durUs) md.appendText(`耗时：${node.durUs}µs\n`);
@@ -280,7 +280,7 @@ function buildPrompt(detail: TraceDetail): string {
   for (const step of detail.steps) {
     const pad = '  '.repeat(step.depth);
     const count = step.count > 1 ? ` ×${step.count}` : '';
-    const loc = step.file ? ` (${step.file}:${step.line || 1})` : '';
+    const loc = step.file ? ` (${step.file}:${step.line || 1}${step.endLine && step.endLine > (step.line || 1) ? `–${step.endLine}` : ''})` : '';
     lines.push(`${pad}- [${step.nodeType}] ${step.title}${count}${loc}`);
     if (step.sql) {
       lines.push(`${pad}    SQL: ${step.sql.replace(/\s+/g, ' ').slice(0, 500)}`);
@@ -427,12 +427,19 @@ export function activate(context: vscode.ExtensionContext): void {
       }
       try {
         const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(node.file));
-        const pos = new vscode.Position(Math.max(0, node.line - 1), 0);
+        const startLine = Math.max(0, node.line - 1);
+        const lastLine = Math.min(doc.lineCount - 1, Math.max(startLine, (node.endLine || node.line) - 1));
+        const range = new vscode.Range(
+          startLine,
+          0,
+          lastLine,
+          doc.lineAt(lastLine).range.end.character
+        );
         const editor = await vscode.window.showTextDocument(doc, {
           preview: true,
-          selection: new vscode.Range(pos, pos)
+          selection: range
         });
-        editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.InCenter);
+        editor.revealRange(range, vscode.TextEditorRevealType.InCenter);
       } catch (err) {
         void vscode.window.showErrorMessage('打开源码失败：' + String(err));
       }

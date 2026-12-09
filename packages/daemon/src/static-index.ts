@@ -109,6 +109,62 @@ function lineAt(starts: number[], index: number): number {
   return Math.max(1, hi + 1);
 }
 
+/** 从 `{` 位置开始找配对的 `}`，跳过字符串与注释，返回结束行 */
+function blockEndLine(text: string, starts: number[], fromIndex: number): number {
+  let depth = 0;
+  let started = false;
+  let quote: string | null = null;
+  let lineComment = false;
+  let blockComment = false;
+  for (let i = fromIndex; i < text.length; i += 1) {
+    const c = text[i];
+    const n = text[i + 1];
+    if (lineComment) {
+      if (c === '\n') lineComment = false;
+      continue;
+    }
+    if (blockComment) {
+      if (c === '*' && n === '/') {
+        blockComment = false;
+        i += 1;
+      }
+      continue;
+    }
+    if (quote) {
+      if (c === '\\') {
+        i += 1;
+        continue;
+      }
+      if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '/' && n === '/') {
+      lineComment = true;
+      i += 1;
+      continue;
+    }
+    if (c === '/' && n === '*') {
+      blockComment = true;
+      i += 1;
+      continue;
+    }
+    if (c === '\'' || c === '"' || c === '`') {
+      quote = c;
+      continue;
+    }
+    if (c === '{') {
+      depth += 1;
+      started = true;
+      continue;
+    }
+    if (c === '}') {
+      depth -= 1;
+      if (started && depth === 0) return lineAt(starts, i);
+    }
+  }
+  return lineAt(starts, fromIndex);
+}
+
 /** 把注释、字符串、字符字面量替换为空格，保留换行和位置，便于正则/括号扫描 */
 function maskJava(src: string): string {
   const out = src.split('');
@@ -289,7 +345,12 @@ function parseJava(
   const byBrace = new Map<number, TypeDecl>();
   for (const d of decls) {
     byBrace.set(d.braceIndex, d);
-    const loc: SourceLocation = { file, line: lineAt(starts, d.declIndex), kind: 'class' };
+    const loc: SourceLocation = {
+      file,
+      line: lineAt(starts, d.declIndex),
+      endLine: lineAt(starts, d.closeIndex),
+      kind: 'class'
+    };
     javaClasses.set(d.fqcn, loc);
     const simple = d.name;
     if (!simpleClasses.has(simple)) simpleClasses.set(simple, loc);
@@ -362,8 +423,11 @@ function parseJava(
     const isConstructor = name === enclosing.name;
     const methodKey = isConstructor ? '<init>' : name;
     const symbol = `${enclosing.fqcn}#${methodKey}`;
+    const startLine = lineAt(starts, start + 1);
+    const bodyClose = afterChar === '{' ? pairs.get(after) : undefined;
+    const endLine = bodyClose != null ? lineAt(starts, bodyClose) : startLine;
     if (!javaSymbols.has(symbol)) {
-      javaSymbols.set(symbol, { file, line: lineAt(starts, start + 1), kind: 'method' });
+      javaSymbols.set(symbol, { file, line: startLine, endLine, kind: 'method' });
     }
   }
 }
@@ -1099,10 +1163,16 @@ export class StaticIndex {
       new RegExp(`\\b${escapeRegExp(name)}\\s*\\([^)]*\\)\\s*\\{`),
       new RegExp(`\\b${escapeRegExp(name)}\\s*:`)
     ];
+    const starts = lineStarts(text);
     for (const re of patterns) {
       const m = re.exec(script);
       if (m) {
-        return { file: abs, line: lineAt(lineStarts(text), offset + m.index), kind: 'method' };
+        const startLine = lineAt(starts, offset + m.index);
+        const brace = text.indexOf('{', offset + m.index);
+        const endLine = brace >= 0 && brace - (offset + m.index) < 400
+          ? blockEndLine(text, starts, brace)
+          : startLine;
+        return { file: abs, line: startLine, endLine, kind: 'method' };
       }
     }
     return null;

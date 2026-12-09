@@ -422,10 +422,12 @@ function renderSourcePane() {
   const max = 5000;
   const truncated = lines.length > max;
   const target = Number(state.currentLine) || 1;
+  const rangeEnd = Math.max(target, Number(state.currentEndLine) || target);
   const highlighted = highlightLines(lines.slice(0, max).join('\n'), file.ext);
   const html = lines.slice(0, max).map((line, index) => {
     const no = index + 1;
-    return `<div class="code-line ${no === target ? 'target' : ''}" data-line="${no}"><span class="line-no">${no}</span><span class="line-code">${highlighted[index] || (esc(line) || ' ')}</span></div>`;
+    const inRange = no > target && no <= rangeEnd;
+    return `<div class="code-line ${no === target ? 'target' : ''} ${inRange ? 'range' : ''}" data-line="${no}"><span class="line-no">${no}</span><span class="line-code">${highlighted[index] || (esc(line) || ' ')}</span></div>`;
   }).join('');
   pane.innerHTML = `${html}${truncated ? `<div class="code-placeholder">文件较大，仅显示前 ${max} 行（共 ${lines.length} 行）。</div>` : ''}`;
   if (head) {
@@ -443,9 +445,11 @@ function renderSourcePane() {
     const line = Number(row.dataset.line);
     if (!line) return;
     pane.querySelectorAll('.code-line.target').forEach((el) => el.classList.remove('target'));
+    pane.querySelectorAll('.code-line.range').forEach((el) => el.classList.remove('range'));
     pane.querySelectorAll('.code-line.code-selected').forEach((el) => el.classList.remove('code-selected'));
     row.classList.add('target');
     state.currentLine = line;
+    state.currentEndLine = line;
     updateContextChips();
   };
   pane.oncontextmenu = (event) => {

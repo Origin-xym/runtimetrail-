@@ -9,6 +9,7 @@ export const state = {
   treeCount: 0,
   currentFile: null,
   currentLine: 1,
+  currentEndLine: 1,
   fileError: '',
   expandedDirs: new Set(),
   fileFilter: '',

@@ -37,6 +37,7 @@ export async function applyProject(project, { nav = true, sync = true } = {}) {
     treeCount: project.fileCount || 0,
     currentFile: null,
     currentLine: 1,
+    currentEndLine: 1,
     fileError: '',
     aiMessages: [],
     aiBusy: false,
@@ -139,7 +140,7 @@ export async function refreshTree() {
   }
 }
 
-export async function openFile(file, line = 1, { nav = true } = {}) {
+export async function openFile(file, line = 1, { nav = true, endLine = 0 } = {}) {
   const root = projectRoot();
   if (!root) {
     toast('请先打开一个项目', 'warn');
@@ -148,9 +149,12 @@ export async function openFile(file, line = 1, { nav = true } = {}) {
   if (!file) return null;
   try {
     const current = await bridge().readFile(root, file);
+    const start = Math.max(1, Number(line) || 1);
+    const end = Math.max(start, Number(endLine) || start);
     setState({
       currentFile: current,
-      currentLine: Math.max(1, Number(line) || 1),
+      currentLine: start,
+      currentEndLine: end,
       fileError: ''
     });
     if (nav) navigate('project');

@@ -8,6 +8,8 @@ import type { ComponentInfo, ProbeInfo, TargetInfo, UserOpKind } from './types.j
 export interface SourceLocation {
   file: string;
   line: number;
+  /** 声明/方法体的结束行；只有单行声明时等于 line */
+  endLine?: number;
   /** method=方法声明；class=只找到类型声明（如 MyBatis-Plus 继承方法） */
   kind?: 'method' | 'class';
 }
@@ -29,6 +31,8 @@ export interface TraceNodeView {
   errorCount: number;
   file?: string | null;
   line?: number | null;
+  /** 方法体结束行，用于在源码里高亮完整范围 */
+  endLine?: number | null;
   statusCode?: number | null;
   sql?: string | null;
   params?: unknown[] | null;
@@ -50,6 +54,8 @@ export interface StepView {
   errorCount: number;
   file?: string | null;
   line?: number | null;
+  /** 方法体结束行，用于在源码里高亮完整范围 */
+  endLine?: number | null;
   statusCode?: number | null;
   sql?: string | null;
   params?: unknown[] | null;

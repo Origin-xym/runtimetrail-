@@ -476,6 +476,7 @@ test('静态索引：Java/Vue 行号与组件名', async () => {
     try {
       const toItem = daemon.index.resolveSymbol('com.demo.DemoService#toItem');
       assert.equal(toItem?.line, project.fileLines.serviceToItem);
+      assert.equal(toItem?.endLine, project.fileLines.serviceToItem + 2, '方法体结束行应覆盖到右花括号');
       const mapper = daemon.index.resolveSymbol('com.demo.GameMapper#selectPage');
       assert.equal(mapper?.line, project.fileLines.mapper);
       const generic = daemon.index.resolveSymbol('com.demo.DemoService#selectPage');
@@ -488,6 +489,7 @@ test('静态索引：Java/Vue 行号与组件名', async () => {
       assert.ok(component?.file.endsWith('GameList.vue'));
       const handler = await daemon.index.resolveHandler(component?.file || null, 'handleSearch');
       assert.equal(handler?.line, project.fileLines.vueHandler);
+      assert.equal(handler?.endLine, project.fileLines.vueHandler + 2, 'Vue handler 结束行应覆盖到右花括号');
     } finally {
       await daemon.stop();
     }

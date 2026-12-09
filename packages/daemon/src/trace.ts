@@ -456,6 +456,7 @@ function nodeTitle(node: import('@xunji/protocol').FoldedNode): { title: string;
 interface ResolvedLocation {
   file: string;
   line: number;
+  endLine?: number;
   kind?: 'method' | 'class';
 }
 
@@ -536,6 +537,7 @@ function toView(
     errorCount: node.errorCount,
     file: loc?.file || null,
     line: loc?.line || null,
+    endLine: loc?.endLine || null,
     statusCode: node.type === 'http' && typeof meta.status === 'number' ? meta.status : null,
     sql: node.type === 'db' ? String(meta.sql || '') : null,
     params: node.type === 'db' ? ((meta.params as unknown[] | null) || null) : null,
@@ -562,6 +564,7 @@ function flattenSteps(roots: TraceNodeView[]): StepView[] {
         errorCount: node.errorCount,
         file: node.file || null,
         line: node.line || null,
+        endLine: node.endLine ?? null,
         statusCode: node.statusCode ?? null,
         sql: node.sql || null,
         params: node.params || null,
