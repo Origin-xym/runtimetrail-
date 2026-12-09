@@ -127,7 +127,7 @@ A plain `java -jar` does not load the agent. The browser probe must also be inje
 - [Release process (Chinese)](docs/发布流程.md)
 - [Protocol v1](docs/protocol-v1.md)
 - [Integration guide (Chinese)](docs/接入指南.md)
-- [Version archive 0.3.7 (Chinese)](docs/版本档案-0.3.7.md)
+- [Version archive 0.3.8 (Chinese)](docs/版本档案-0.3.8.md)
 - [Desktop client](packages/desktop/README.md)
 - [Contributing](CONTRIBUTING.md)
 - [Security policy](SECURITY.md)

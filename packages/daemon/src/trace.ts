@@ -820,16 +820,23 @@ export function buildSummarySync(record: TraceRecord): TraceSummary {
 /** 无信息量的 trace：只有伪操作 / 页面加载，且没有任何请求或调用 */
 export function isNoiseTrace(record: TraceRecord, summary: TraceSummary): boolean {
   if (isPseudoOnly(record.events)) return true;
+  if (record.events.length <= 1) return true;
+
+  const hasHttpRequest = record.events.some((e) => e.type === 'http.request');
+  const ops = record.events.filter(
+    (e): e is UserOpEvent => e.type === 'user.op' && !isPseudoOp(e)
+  );
   const meaningful = record.events.some((e) =>
     ['entry', 'http.request', 'call.enter', 'db.exec'].includes(e.type)
   );
-  if (!meaningful) {
-    const hasRealOp = record.events.some(
-      (e) => e.type === 'user.op' && !isPseudoOp(e) && e.kind !== 'boot'
-    );
-    if (!hasRealOp) return true;
-  }
-  if (record.events.length <= 1) return true;
+
+  // 后台定时任务 / 服务端主动请求：没有任何用户操作，也没有前端请求
+  if (ops.length === 0 && !hasHttpRequest) return true;
+
+  // 孤立的输入、切换：用户打字但没触发任何请求或后端调用
+  const onlyTyping = ops.length > 0 && ops.every((op) => op.kind === 'input' || op.kind === 'change');
+  if (onlyTyping && !meaningful) return true;
+
   return false;
 }
 

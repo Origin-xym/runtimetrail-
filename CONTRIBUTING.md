@@ -43,7 +43,7 @@ npm run build:ext        # VS Code extension
 | VS Code tree and commands | `packages/vscode-xunji` |
 | Desktop UI, language detection, auto integration | `packages/desktop` |
 
-Read [`docs/protocol-v1.md`](docs/protocol-v1.md) before changing an event field. Read the latest version file under [`docs/`](docs/) (currently [`docs/版本档案-0.3.7.md`](docs/版本档案-0.3.7.md)) before changing the desktop or trace pipeline.
+Read [`docs/protocol-v1.md`](docs/protocol-v1.md) before changing an event field. Read the latest version file under [`docs/`](docs/) (currently [`docs/版本档案-0.3.8.md`](docs/版本档案-0.3.8.md)) before changing the desktop or trace pipeline.
 
 ## Pull request checklist
 

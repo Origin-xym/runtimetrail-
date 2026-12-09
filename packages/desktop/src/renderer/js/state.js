@@ -20,6 +20,7 @@ export const state = {
   traceStats: null,
   traceQuery: '',
   tracePaused: false,
+  traceShowAll: false,
   selectedTraceId: null,
   traceDetail: null,
   selectedNode: null,

@@ -38,6 +38,10 @@ function traceListHtml(traces) {
     return `${t.title} ${t.page || ''} ${t.url || ''} ${(t.probes || []).join(' ')}`.toLowerCase().includes(query);
   });
   if (!filtered.length) {
+    const hidden = state.tracesHidden || 0;
+    if (!traces.length && hidden > 0 && !state.traceShowAll) {
+      return `<div class="detail-empty">已过滤 ${hidden} 条输入 / 后台定时任务轨迹，只保留有实际请求或后端调用的功能轨迹。<br><br><button class="btn small ghost" id="traceShowAllEmpty">显示全部</button></div>`;
+    }
     return `<div class="detail-empty">${traces.length ? '没有匹配的轨迹' : '还没有轨迹。接上探针后，在页面或接口上操作一下就会出现在这里。'}</div>`;
   }
   return filtered.map((t) => `<button class="trace-card ${state.selectedTraceId === t.id ? 'active' : ''}" data-trace="${esc(t.id)}">
@@ -166,6 +170,8 @@ function renderTraceList() {
   const count = state.traces && state.traces.length ? state.traces.length : 0;
   const label = document.getElementById('traceCountLabel');
   if (label) label.textContent = `${count} 条`;
+  const showAllBtn = document.getElementById('traceShowAll');
+  if (showAllBtn) showAllBtn.textContent = state.traceShowAll ? '只看功能' : '显示全部';
   setNavCount(state.tracesTotal || count);
 }
 
@@ -220,7 +226,7 @@ export async function loadTraces({ quiet = false } = {}) {
   if (loading) return;
   loading = true;
   try {
-    const data = await fetchJson('/v1/traces?limit=200');
+    const data = await fetchJson(`/v1/traces?limit=200&hidePseudo=${state.traceShowAll ? '0' : '1'}`);
     const previous = state.selectedTraceId;
     setState({
       traces: data.traces || [],
@@ -236,7 +242,7 @@ export async function loadTraces({ quiet = false } = {}) {
     const statsEl = document.getElementById('traceStatsLine');
     if (statsEl) {
       const s = data.stats || {};
-      statsEl.textContent = `轨迹 ${data.total || 0} 条 · 事件 ${s.eventCount || 0} 条${data.hiddenPseudo ? ` · 隐藏噪声 ${data.hiddenPseudo} 条` : ''}`;
+      statsEl.textContent = `轨迹 ${data.total || 0} 条 · 事件 ${s.eventCount || 0} 条${data.hiddenPseudo ? ` · 已隐藏 ${data.hiddenPseudo} 条非功能轨迹` : ''}`;
     }
     const selectedStillExists = (data.traces || []).some((t) => t.id === previous);
     if (data.traces && data.traces.length && (!selectedStillExists || !state.traceDetail)) {
@@ -340,6 +346,7 @@ export async function renderTracesPage(container) {
   container.innerHTML = `<div class="traces-page">
     <div class="trace-toolbar">
       <input class="input" id="traceFilter" placeholder="筛选操作、页面、探针…" value="${esc(state.traceQuery)}" />
+      <button class="btn small ghost" id="traceShowAll">${state.traceShowAll ? '只看功能' : '显示全部'}</button>
       <button class="btn small ghost" id="tracePause">${state.tracePaused ? '继续刷新' : '暂停刷新'}</button>
       <span class="faint small" id="traceStatsLine">正在读取轨迹…</span>
       <span class="spacer"></span>
@@ -367,6 +374,10 @@ export async function renderTracesPage(container) {
     state.traceQuery = filter.value;
     renderTraceList();
   });
+  document.getElementById('traceShowAll').addEventListener('click', async () => {
+    state.traceShowAll = !state.traceShowAll;
+    await loadTraces();
+  });
   document.getElementById('tracePause').addEventListener('click', () => {
     state.tracePaused = !state.tracePaused;
     document.getElementById('tracePause').textContent = state.tracePaused ? '继续刷新' : '暂停刷新';
@@ -379,6 +390,11 @@ export async function renderTracesPage(container) {
   });
 
   document.getElementById('traceList').addEventListener('click', (event) => {
+    if (event.target.closest('#traceShowAllEmpty')) {
+      state.traceShowAll = true;
+      loadTraces();
+      return;
+    }
     const card = event.target.closest('[data-trace]');
     if (card) selectTrace(card.dataset.trace);
   });

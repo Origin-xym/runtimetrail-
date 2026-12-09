@@ -413,6 +413,41 @@ test('守护进程：接收、重建、折叠、去重、源码定位', async ()
   }
 });
 
+test('守护进程：默认只展示功能轨迹', async () => {
+  const daemon = new Daemon({ port: 0 });
+  const addr = await daemon.start();
+  const base = `http://${addr.host}:${addr.port}`;
+  try {
+    const e = makeEmitter();
+    const events: XunjiEvent[] = [
+      e(BROWSER, 'user.op', 'op-click', { kind: 'click', page: '/games', target: { tag: 'button', label: '搜索' } }, undefined, 't-click'),
+      e(BROWSER, 'http.request', 'http-1', { method: 'GET', url: '/api/games?page=1' }, 'op-click', 't-click'),
+      e(BROWSER, 'http.response', 'http-1', { status: 200, durMs: 12 }, 'op-click', 't-click'),
+
+      e(BROWSER, 'user.op', 'op-input', { kind: 'input', page: '/games', target: { tag: 'input', label: '搜索', value: 'abc' } }, undefined, 't-input'),
+
+      e(SERVER, 'call.enter', 'bg-1', { symbol: 'com.demo.CollectorScheduler#run_once', thread: 'scheduling-1' }, undefined, 't-bg'),
+      e(SERVER, 'call.exit', 'bg-1', { durUs: 1200, thread: 'scheduling-1' }, undefined, 't-bg'),
+
+      e(BROWSER, 'user.op', 'op-input2', { kind: 'input', page: '/games', target: { tag: 'input', label: '搜索', value: '赛博' } }, undefined, 't-search'),
+      e(BROWSER, 'http.request', 'http-2', { method: 'GET', url: '/api/games?keyword=%E8%B5%9B%E5%8D%9A' }, 'op-input2', 't-search'),
+
+      e(BROWSER, 'user.op', 'op-boot', { kind: 'boot', page: '/' }, undefined, 't-boot')
+    ];
+    const res = await post(base, events);
+    assert.equal(res.status, 204);
+
+    const list = (await (await fetch(base + '/v1/traces')).json()) as any;
+    assert.equal(list.total, 2, '点击与输入触发的请求保留');
+    assert.equal(list.hiddenPseudo, 3, '孤立输入、后台任务、空 boot 隐藏');
+
+    const all = (await (await fetch(base + '/v1/traces?hidePseudo=0')).json()) as any;
+    assert.equal(all.total, 5, 'hidePseudo=0 时全部可见');
+  } finally {
+    await daemon.stop();
+  }
+});
+
 test('守护进程：限流返回 429', async () => {
   const daemon = new Daemon({ port: 0, rateLimitPerSec: 2, rateLimitBurst: 2 });
   const addr = await daemon.start();

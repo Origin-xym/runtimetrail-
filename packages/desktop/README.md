@@ -15,7 +15,7 @@
 - **代码阅读**：文件树、路径筛选、只读源码、行号定位、语法高亮（Java/TS/JS/JSON/SQL/Python/HTML/CSS 等）、在 VS Code 中打开；选中代码右键可直接让 AI 解释，未选中时右键当前行解释单行。
 - **AI 导读**：OpenAI 兼容接口，或本机已登录的 CodeBuddy / 豆包 CLI Agent；流式回答；回答中的 `相对路径:行号` 可点击跳转；未配置时可复制带项目上下文的提示词。
 - **智能体**：添加、测试、切换、删除本机 CLI Agent；卡片显示实际模型、输入/输出 token、credits 或单次费用；CodeBuddy 使用只读计划模式并禁用工具，豆包使用 `ask_always` 权限策略。
-- **运行轨迹**：启动/停止客户端托管的守护进程、切换工作区、查看轨迹树、节点参数/SQL/源码位置、导出 JSONL。
+- **运行轨迹**：启动/停止客户端托管的守护进程、切换工作区、查看轨迹树、节点参数/SQL/源码位置、导出 JSONL。列表默认隐藏孤立输入与后台定时任务，只保留有实际请求或后端调用的功能轨迹，可一键显示全部。
 - **打开即接入**：打开项目后先扫描语言成分（Node / Python / Go / Rust / C / C++ / Java 的文件数、角色、入口），自动启动守护进程、带浏览器探针的 Vite，并在临时副本里注入探针启动能自动运行的语言；Java 后端未运行时按可执行 jar → Maven wrapper → Gradle wrapper 自动拉起，扫描到 JVM 后附加 Agent，端口就绪再打开前端页面。接入页实时显示状态与日志；手动命令收进「高级」排障区。
 - **接入向导**：自动接入面板显示守护进程、前端探针、Java Agent 三步状态，以及语言成分面板（每种语言的文件数、入口、运行状态、需手动原因）和动态追加的语言探针步骤；支持单语言重试 / 停止，自动识别 `frontend` 等前端子目录与 Maven/Gradle 后端 JAR、包前缀，不改项目启动脚本。
 - **设置**：主题、守护进程端口/地址、模型配置、API Key 加密存储、连接测试。
@@ -44,7 +44,7 @@ npm run client:dev
 npm run pack:win
 ```
 
-产物：`packages\desktop\release\RuntimeTrail-Setup-0.3.7.exe`。
+产物：`packages\desktop\release\RuntimeTrail-Setup-0.3.8.exe`。
 
 推送 `v*` 标签后，GitHub Actions 会重新构建安装包并上传到 Releases；本地 `release\` 目录不进入 Git。
 
@@ -94,7 +94,7 @@ build/icon.png         应用图标源文件
 ## 相关文档
 
 - 需求基线：`../../docs/客户端需求.md`
-- 版本档案与迭代交接：`../../docs/版本档案-0.3.7.md`
+- 版本档案与迭代交接：`../../docs/版本档案-0.3.8.md`
 - 守护进程/协议说明：`../../README.md`
 - 接入指南：`../../docs/接入指南.md`
 

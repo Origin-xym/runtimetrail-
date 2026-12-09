@@ -198,7 +198,7 @@ npm run client
 npm run pack:win
 ```
 
-客户端可以代管守护进程、打开本地项目或克隆 Git 仓库、配置 OpenAI 兼容模型，接入本机 CodeBuddy / 豆包 CLI，源码按语言语法高亮，选中代码右键让 AI 解释，并在项目阅读与运行轨迹之间跳转。详见 [`packages/desktop/README.md`](packages/desktop/README.md)。
+客户端可以代管守护进程、打开本地项目或克隆 Git 仓库、配置 OpenAI 兼容模型，接入本机 CodeBuddy / 豆包 CLI，源码按语言语法高亮，选中代码右键让 AI 解释，并在项目阅读与运行轨迹之间跳转。轨迹台默认隐藏孤立输入与后台定时任务，只保留有实际请求或后端调用的功能轨迹，可一键显示全部。详见 [`packages/desktop/README.md`](packages/desktop/README.md)。
 
 ## 验证
 
@@ -277,7 +277,7 @@ runtimetrail/
 - 桌面端自动启动 Java 后端只支持可执行 jar、Maven wrapper、Gradle wrapper；不启动 Redis / 数据库等外部依赖，也不会执行项目自带的 `start.ps1`（避免与客户端 Vite 冲突）。
 - VS Code 插件的 TreeView 已在 1.149.0 真机验证轨迹列表、逐层展开、点击跳源码和状态栏；`vscode.lm` 模型讲解取决于本机模型，未做专门质量评测。
 
-细节见 [`docs/接入指南.md`](docs/接入指南.md)、[`docs/开发进度.md`](docs/开发进度.md) 和 [`docs/版本档案-0.3.7.md`](docs/版本档案-0.3.7.md)。
+细节见 [`docs/接入指南.md`](docs/接入指南.md)、[`docs/开发进度.md`](docs/开发进度.md) 和 [`docs/版本档案-0.3.8.md`](docs/版本档案-0.3.8.md)。
 
 ## 参与贡献
 
